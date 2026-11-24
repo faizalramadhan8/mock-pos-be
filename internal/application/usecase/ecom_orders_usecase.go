@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,7 +13,7 @@ import (
 	"github.com/faizalramadhan/pos-be/internal/domain/entity"
 	"github.com/faizalramadhan/pos-be/internal/domain/enum"
 	"github.com/faizalramadhan/pos-be/internal/infrastructure/config"
-	"github.com/faizalramadhan/pos-be/internal/infrastructure/pg"
+	"github.com/faizalramadhan/pos-be/internal/infrastructure/midtrans"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -19,44 +21,35 @@ import (
 )
 
 type EcomOrdersService struct {
-	DB    *gorm.DB
-	Log   *zerolog.Logger
-	Cfg   *config.Config
-	PG    *pg.Client
-	Admin *EcomAdminOrdersService // untuk reuse SendOrderStatusEmail
+	DB       *gorm.DB
+	Log      *zerolog.Logger
+	Cfg      *config.Config
+	Midtrans *midtrans.Client
+	Admin    *EcomAdminOrdersService // untuk reuse SendOrderStatusEmail
 }
 
 func NewEcomOrdersService(ctx context.Context, db *gorm.DB) *EcomOrdersService {
 	logger := ctx.Value(enum.LoggerCtxKey).(*zerolog.Logger)
 	cfg := ctx.Value(enum.ConfigCtxKey).(*config.Config)
 	return &EcomOrdersService{
-		DB:    db,
-		Log:   logger,
-		Cfg:   cfg,
-		PG:    pg.NewClient(cfg.PGBaseURL, cfg.PGAppKey, cfg.PGAppSecret, cfg.PGMerchantName),
-		Admin: NewEcomAdminOrdersService(ctx, db),
+		DB:       db,
+		Log:      logger,
+		Cfg:      cfg,
+		Midtrans: midtrans.NewClient(cfg.MidtransServerKey, cfg.MidtransIsProd),
+		Admin:    NewEcomAdminOrdersService(ctx, db),
 	}
 }
 
-// midtransSnapURL — build hosted checkout URL dari snap_token + env.
-// Format v3/redirection = Snap page terbaru (v2/vtweb deprecated).
-// Sandbox vs Prod ditentukan dari MIDTRANS_IS_PROD (bukan dari isi token —
-// token tidak punya prefix yang bisa di-detect).
-// isStubToken — token yang di-generate saat Midtrans belum configured.
-// FE tidak render tombol "Bayar Sekarang" untuk order dengan stub token.
+// isStubToken — penanda yang dipakai saat Midtrans belum dikonfigurasi.
+// Pesanan dengan nilai ini dianggap mode manual: FE tidak menampilkan
+// tombol "Bayar Sekarang" untuknya.
+//
+// Pembangun URL Snap dari token sengaja tidak ada: redirect_url datang
+// langsung dari Midtrans dan disimpan apa adanya di payment_url. Menyusun
+// URL sendiri berarti menebak format halaman Snap, dan tebakan itu diam-diam
+// salah begitu Midtrans mengganti versinya.
 func isStubToken(t string) bool {
 	return len(t) >= 5 && t[:5] == "stub-"
-}
-
-func (s *EcomOrdersService) midtransSnapURL(token string) string {
-	if token == "" {
-		return ""
-	}
-	base := "https://app.sandbox.midtrans.com"
-	if s.Cfg.MidtransIsProd {
-		base = "https://app.midtrans.com"
-	}
-	return base + "/snap/v3/redirection/" + token
 }
 
 func (s *EcomOrdersService) List(userID string) ([]dto.CustomerOrderListItem, *dto.ApiError) {
@@ -80,7 +73,7 @@ func (s *EcomOrdersService) List(userID string) ([]dto.CustomerOrderListItem, *d
 		if time.Since(orders[i].CreatedAt) > 24*time.Hour {
 			continue
 		}
-		s.syncPaymentStatusFromPG(&orders[i])
+		s.syncPaymentStatusFromGateway(&orders[i])
 		pendingCount++
 		if pendingCount >= 5 {
 			break
@@ -250,10 +243,12 @@ func (s *EcomOrdersService) SubmitPaymentProof(userID, orderID, proofURL string)
 	return s.GetDetail(userID, orderID)
 }
 
-// RetryPayment — regenerate payment_url di PG DOKU untuk order pending_payment
-// yang link-nya sudah expired (24 jam dari CreateOrder). Reuse trx_id supaya
-// PG side idempotent (kalau sudah paid, PG return status PAID → kita sync).
-// Kalau expired real, PG generate URL baru.
+// RetryPayment — buat ulang link bayar Midtrans untuk pesanan pending_payment
+// yang link-nya sudah kedaluwarsa (24 jam dari CreateOrder).
+//
+// Statusnya ditanyakan dulu ke Midtrans: kalau ternyata sudah lunas, yang
+// dilakukan cuma sinkronisasi, bukan membuat link baru — kalau tidak,
+// customer bisa membayar dua kali untuk pesanan yang sama.
 func (s *EcomOrdersService) RetryPayment(userID, orderID string) (*dto.CustomerOrderDetail, *dto.ApiError) {
 	var order entity.Order
 	if err := s.DB.Preload("Items").
@@ -271,20 +266,19 @@ func (s *EcomOrdersService) RetryPayment(userID, orderID string) (*dto.CustomerO
 			Message:    "Retry hanya untuk pesanan menunggu pembayaran",
 		}
 	}
-	if !s.PG.IsConfigured() {
+	if !s.Midtrans.IsConfigured() {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Gateway pembayaran belum siap"}
 	}
 
-	// Cek status di PG dulu — kalau sudah PAID, tinggal sync (jangan
-	// regenerate → double charge risk).
-	pgCtx, pgCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer pgCancel()
-	// Ditanyakan dengan id GRUP kalau pesanan ini lahir dari checkout lintas
-	// toko — itu yang dikenal PG, bukan id pesanannya.
-	if statusResp, err := s.PG.CheckStatus(pgCtx, TrxIDPembayaran(&order)); err == nil &&
-		strings.ToUpper(statusResp.PaymentStatus) == "PAID" {
-		s.Log.Info().Str("order_id", orderID).Msg("RetryPayment: PG sudah PAID, sync ke DB")
-		s.syncPaymentStatusFromPG(&order)
+	// Cek status di Midtrans dulu. Kalau ternyata sudah lunas (webhooknya
+	// tidak sampai), tinggal disinkronkan — membuat link baru di keadaan
+	// itu berisiko ditagih dua kali.
+	statusCtx, statusCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer statusCancel()
+	if st, err := s.Midtrans.GetStatus(statusCtx, MidtransOrderID(&order)); err == nil && st != nil &&
+		midtrans.Lunas(st.TransactionStatus, st.FraudStatus) {
+		s.Log.Info().Str("order_id", orderID).Msg("RetryPayment: Midtrans sudah lunas, sinkronkan saja")
+		s.syncPaymentStatusFromGateway(&order)
 		return s.GetDetail(userID, orderID)
 	}
 
@@ -293,7 +287,6 @@ func (s *EcomOrdersService) RetryPayment(userID, orderID string) (*dto.CustomerO
 	if err := s.DB.Where("id = ?", userID).First(&user).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "User tidak ditemukan"}
 	}
-	// Address snapshot untuk billing recipient.
 	billingName := user.FullName
 	billingPhone := user.PhoneNumber
 	if order.ShippingAddressSnapshot != nil {
@@ -308,75 +301,86 @@ func (s *EcomOrdersService) RetryPayment(userID, orderID string) (*dto.CustomerO
 		}
 	}
 
-	// Rebuild items.
-	pgItems := make([]pg.CreatePaymentItem, 0, len(order.Items))
-	for _, it := range order.Items {
-		pgItems = append(pgItems, pg.CreatePaymentItem{
-			ProductID: it.ProductID, ProductCode: it.ProductID, ProductName: it.Name,
-			Price: it.UnitPrice, Quantity: it.Quantity,
-		})
+	// Satu pembayaran menutup SELURUH grup, jadi link barunya harus senilai
+	// grup, bukan pesanan yang kebetulan dibuka. Versi lama memakai
+	// `order.Total` — yang pada keranjang dua toko menagih sebagian saja,
+	// lalu pesanan satunya menggantung belum bayar dan dihanguskan cron.
+	pesananGrup := []entity.Order{order}
+	if order.CheckoutGroupID != nil && *order.CheckoutGroupID != "" {
+		var g []entity.Order
+		if err := s.DB.Preload("Items").
+			Where("checkout_group_id = ? AND ecom_user_id = ? AND ecom_status = ? AND deleted_at IS NULL",
+				*order.CheckoutGroupID, userID, "pending_payment").
+			Find(&g).Error; err == nil && len(g) > 0 {
+			pesananGrup = g
+		}
 	}
-	if order.ShippingCost > 0 {
-		pgItems = append(pgItems, pg.CreatePaymentItem{
-			ProductID: "shipping", ProductCode: "shipping",
-			ProductName: "Ongkir", Price: order.ShippingCost, Quantity: 1,
+
+	totalGrup := 0.0
+	snapItems := make([]midtrans.ItemDetail, 0, 8)
+	for i := range pesananGrup {
+		o := pesananGrup[i]
+		totalGrup += o.Total
+		for _, it := range o.Items {
+			snapItems = append(snapItems, midtrans.ItemDetail{
+				ID:       potongTeks(it.ProductID, 50),
+				Name:     potongTeks(it.Name+" x"+strconv.Itoa(it.Quantity), 50),
+				Price:    math.Round(it.UnitPrice * float64(it.Quantity)),
+				Quantity: 1,
+			})
+		}
+		if o.ShippingCost > 0 {
+			snapItems = append(snapItems, midtrans.ItemDetail{
+				ID: "shipping", Name: "Ongkir", Price: math.Round(o.ShippingCost), Quantity: 1,
+			})
+		}
+	}
+	jumlahBaris := 0.0
+	for _, it := range snapItems {
+		jumlahBaris += it.Price * float64(it.Quantity)
+	}
+	if selisih := math.Round(totalGrup) - jumlahBaris; selisih != 0 {
+		snapItems = append(snapItems, midtrans.ItemDetail{
+			ID: "adjustment", Name: "Penyesuaian", Price: selisih, Quantity: 1,
 		})
 	}
 
-	channel := ""
-	if order.PaymentChannel != nil {
-		channel = *order.PaymentChannel
-	}
-	if channel == "" {
-		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Channel pembayaran tidak tersimpan"}
-	}
-	merchant := s.PG.MerchantName
-	if merchant == "" {
-		merchant = "Testing"
-	}
-	callbackURL := strings.TrimRight(s.Cfg.AppURL, "/") + "/api/v1/ecom/payments/webhook/pg"
-	successURL := strings.TrimRight(s.Cfg.AppURL, "/") + "/shop/pesanan/" + orderID + "?paid=1"
-
-	// Cegah trx_id conflict di PG — append suffix retry. PG treat sebagai
-	// transaksi baru, tapi mapping tetap ke order.id via reference/query.
-	// (Trade-off: kalau PG punya idempotency check by trx_id, retry gagal.
-	//  Untuk sekarang assume PG treat sebagai new).
+	// Midtrans menolak order_id yang masih dipakai transaksi aktif, jadi
+	// percobaan kedua wajib memakai id baru. Akhirannya dibuang lagi saat
+	// webhook masuk (RefPembayaranAsli), supaya pesanannya tetap ketemu.
 	retryTrxID := TrxIDPembayaran(&order) + "-r" + time.Now().Format("20060102150405")
 
-	pgReq := pg.CreatePaymentRequest{
-		Channel:        channel,
-		TotalAmount:    order.Total,
-		TrxID:          retryTrxID,
-		BillingEmail:   user.Email,
-		BillingName:    billingName,
-		BillingPhone:   billingPhone,
-		BillingAddress: "",
-		BillingID:      userID,
-		BillingUID:     userID,
-		CallbackURL:    callbackURL,
-		SuccessURL:     successURL,
-		Description:    fmt.Sprintf("Retry Order #%s", orderID[:8]),
-		Merchant:       merchant,
-		Remark:         "retry",
-		Item:           pgItems,
-	}
-
-	retryCtx, retryCancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer retryCancel()
-	pgResp, err := s.PG.CreatePayment(retryCtx, pgReq)
+	snapResp, err := s.Midtrans.CreateSnapToken(midtrans.SnapRequest{
+		TransactionDetails: midtrans.TransactionDetails{
+			OrderID:     retryTrxID,
+			GrossAmount: math.Round(totalGrup),
+		},
+		ItemDetails: snapItems,
+		CustomerDetails: &midtrans.CustomerDetail{
+			FirstName: potongTeks(billingName, 50),
+			Email:     user.Email,
+			Phone:     potongTeks(billingPhone, 20),
+		},
+		Expiry: &midtrans.SnapExpiry{
+			StartTime: time.Now().Format("2006-01-02 15:04:05 -0700"),
+			Unit:      "hour",
+			Duration:  24,
+		},
+	})
 	if err != nil {
-		s.Log.Error().Err(err).Str("order_id", orderID).Msg("RetryPayment: PG create failed")
+		s.Log.Error().Err(err).Str("order_id", orderID).Msg("RetryPayment: Midtrans gagal")
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadGateway, Message: "Gagal buat link bayar baru: " + err.Error()}
 	}
-	if pgResp.PaymentURL == "" {
+	if snapResp == nil || snapResp.RedirectURL == "" {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadGateway, Message: "Gateway tidak mengirim URL bayar"}
 	}
 
-	// Update payment_url + payment_reference baru + geser expired_at 24 jam.
+	// payment_reference diisi retryTrxID, bukan token Snap: itu yang dipakai
+	// MidtransOrderID untuk menanyakan status transaksi yang sedang hidup.
 	newExpired := time.Now().Add(24 * time.Hour)
 	updates := map[string]interface{}{
-		"payment_url":        pgResp.PaymentURL,
-		"payment_reference":  pgResp.PaymentID,
+		"payment_url":        snapResp.RedirectURL,
+		"payment_reference":  retryTrxID,
 		"payment_expired_at": newExpired,
 	}
 	// Link baru berlaku untuk SELURUH grup — satu pembayaran menutup semua
@@ -437,31 +441,32 @@ func (s *EcomOrdersService) ConfirmReceived(userID, orderID string) (*dto.Custom
 	return s.GetDetail(userID, orderID)
 }
 
-// syncPaymentStatusFromPG — best-effort re-sync order status dari PG DOKU.
-// Dipanggil di GetDetail tiap customer buka halaman detail order, sebab PG
-// wrapper alifworks pakai redirect (bukan async webhook) — kalau customer
-// close browser sebelum redirect, DB kita stuck di pending_payment.
+// syncPaymentStatusFromGateway — best-effort re-sync status dari Midtrans.
 //
-// Cegah race: cuma sync kalau ecom_status='pending_payment' + ada
-// payment_reference (CreatePayment sudah sukses sebelumnya). Kalau PG
-// return PAID, update DB + fire email best-effort. Failure di sini tidak
-// blok display order — sekadar log warn.
-func (s *EcomOrdersService) syncPaymentStatusFromPG(order *entity.Order) {
+// Dipanggil tiap customer membuka halaman detail pesanan. Webhook adalah
+// jalur utama, tapi ia bisa gagal sampai (server sedang restart, jaringan,
+// URL salah), dan akibatnya pesanan yang sudah dibayar tetap tertulis
+// "belum bayar" lalu dihanguskan cron 24 jam. Pembacaan ini menambalnya
+// pada saat yang paling mungkin diperhatikan: ketika customernya sendiri
+// membuka pesanannya.
+//
+// Hanya untuk pesanan yang masih pending_payment. Kegagalan di sini tidak
+// menghalangi tampilan pesanan, sekadar log.
+func (s *EcomOrdersService) syncPaymentStatusFromGateway(order *entity.Order) {
 	if order.EcomStatus == nil || *order.EcomStatus != "pending_payment" {
 		return
 	}
-	if !s.PG.IsConfigured() {
+	if !s.Midtrans.IsConfigured() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	resp, err := s.PG.CheckStatus(ctx, TrxIDPembayaran(order))
+	st, err := s.Midtrans.GetStatus(ctx, MidtransOrderID(order))
 	if err != nil {
-		s.Log.Warn().Err(err).Str("order_id", order.ID).Msg("PG CheckStatus sync failed")
+		s.Log.Warn().Err(err).Str("order_id", order.ID).Msg("Sinkronisasi status Midtrans gagal")
 		return
 	}
-	status := strings.ToUpper(resp.PaymentStatus)
-	if status != "PAID" {
+	if st == nil || !midtrans.Lunas(st.TransactionStatus, st.FraudStatus) {
 		return
 	}
 	now := time.Now()
@@ -469,6 +474,9 @@ func (s *EcomOrdersService) syncPaymentStatusFromPG(order *entity.Order) {
 		"ecom_status":     "paid",
 		"status":          "completed",
 		"payment_paid_at": now,
+	}
+	if st.PaymentType != "" {
+		updates["payment_channel"] = st.PaymentType
 	}
 	// Satu pembayaran menutup SEMUA pesanan dalam grupnya. Menandai lunas
 	// cuma satu pesanan akan membuat pesanan satunya tetap "belum bayar",
@@ -480,10 +488,11 @@ func (s *EcomOrdersService) syncPaymentStatusFromPG(order *entity.Order) {
 		q = q.Where("id = ?", order.ID)
 	}
 	if err := q.Updates(updates).Error; err != nil {
-		s.Log.Error().Err(err).Str("order_id", order.ID).Msg("PG sync: update order failed")
+		s.Log.Error().Err(err).Str("order_id", order.ID).Msg("Sinkronisasi Midtrans: gagal simpan")
 		return
 	}
-	s.Log.Info().Str("order_id", order.ID).Msg("PG sync: order auto-marked paid via CheckStatus")
+	s.Log.Info().Str("order_id", order.ID).Str("status", st.TransactionStatus).
+		Msg("Sinkronisasi Midtrans: pesanan ditandai lunas")
 	// Reflect ke local struct supaya response fresh — cegah customer lihat
 	// stale "pending_payment" di refresh berikutnya.
 	paidStatus := "paid"
@@ -500,10 +509,10 @@ func (s *EcomOrdersService) GetDetail(userID, orderID string) (*dto.CustomerOrde
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order tidak ditemukan"}
 	}
 
-	// Self-heal: kalau order pending_payment, ping PG untuk cek status real.
-	// Cover kasus customer sudah bayar tapi PG belum trigger webhook / callback
-	// belum masuk (browser close, network down, dsb).
-	s.syncPaymentStatusFromPG(&order)
+	// Self-heal: kalau pesanan masih pending_payment, tanyakan statusnya ke
+	// Midtrans. Menutup kasus customer sudah bayar tapi webhooknya tidak
+	// sampai (browser ditutup, jaringan putus, backend sedang restart).
+	s.syncPaymentStatusFromGateway(&order)
 
 	ecomStatus := ""
 	if order.EcomStatus != nil {
@@ -582,11 +591,9 @@ func (s *EcomOrdersService) GetDetail(userID, orderID string) (*dto.CustomerOrde
 		}
 	}
 
-	// Payment — PG DOKU (28 Jul 2026). Kalau payment_url ke-set dan bukan
-	// stub, tampil sebagai mode="pg" dengan link ke DOKU checkout. Kalau
-	// kosong/stub = manual (customer transfer bank + hubungi admin).
-	// Order lama Midtrans yang punya payment_snap_token tapi payment_url
-	// kosong dianggap manual — Bu Santi harus verify manual.
+	// Kalau payment_url terisi dan bukan stub, tampil sebagai mode="pg"
+	// dengan tautan ke halaman Midtrans. Kalau kosong atau stub, mode
+	// manual: customer transfer ke rekening lalu mengunggah bukti.
 	if order.PaymentURL != nil && *order.PaymentURL != "" && !isStubToken(*order.PaymentURL) {
 		detail.Payment.Mode = "pg"
 		detail.Payment.PaymentURL = *order.PaymentURL

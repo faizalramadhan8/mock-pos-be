@@ -64,10 +64,11 @@ type Order struct {
 	// transisi delivered → completed. Dipakai cron auto-complete 7 hari.
 	EcomDeliveredAt  *time.Time `gorm:"column:ecom_delivered_at;type:datetime;null" json:"ecom_delivered_at,omitempty"`
 	PaymentSnapToken *string    `gorm:"column:payment_snap_token;type:varchar(100);null" json:"payment_snap_token,omitempty"`
-	// Payment Gateway DOKU (28 Jul 2026). PaymentSnapToken di-deprecate untuk
-	// order ecom baru — semua checkout ke PGWrapper via internal/infrastructure/pg.
-	// PaymentURL = DOKU checkout link yang customer buka. Channel/Category
-	// snapshot pilihan customer (bca/qris/dst).
+	// Midtrans Snap. PaymentURL = halaman pembayaran yang customer buka
+	// (redirect_url dari Snap). PaymentReference menyimpan id transaksi
+	// Midtrans, atau order_id ber-akhiran retry setelah link dibuat ulang
+	// (lihat MidtransOrderID). Channel diisi webhook dari payment_type,
+	// bukan oleh customer saat checkout.
 	PaymentURL             *string        `gorm:"column:payment_url;type:varchar(500);null" json:"payment_url,omitempty"`
 	PaymentChannel         *string        `gorm:"column:payment_channel;type:varchar(20);null" json:"payment_channel,omitempty"`
 	PaymentChannelCategory *string        `gorm:"column:payment_channel_category;type:varchar(30);null" json:"payment_channel_category,omitempty"`

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,35 +14,32 @@ import (
 	"github.com/faizalramadhan/pos-be/internal/domain/enum"
 	"github.com/faizalramadhan/pos-be/internal/infrastructure/config"
 	"github.com/faizalramadhan/pos-be/internal/infrastructure/email"
+	"github.com/faizalramadhan/pos-be/internal/infrastructure/midtrans"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
-	// Midtrans deprecated 28 Jul 2026 — call site di-comment, package tetap
-	// ada untuk backward-compat + rollback path kalau PG down.
-	// "github.com/faizalramadhan/pos-be/internal/infrastructure/midtrans"
-	"github.com/faizalramadhan/pos-be/internal/infrastructure/pg"
 	"github.com/rs/zerolog"
 	"gorm.io/gorm"
 )
 
 type EcomCheckoutService struct {
-	DB      *gorm.DB
-	Log     *zerolog.Logger
-	PG      *pg.Client
-	Email   *email.Client
-	Voucher *EcomVoucherService
-	AppURL  string
+	DB       *gorm.DB
+	Log      *zerolog.Logger
+	Midtrans *midtrans.Client
+	Email    *email.Client
+	Voucher  *EcomVoucherService
+	AppURL   string
 }
 
 func NewEcomCheckoutService(ctx context.Context, db *gorm.DB) *EcomCheckoutService {
 	logger := ctx.Value(enum.LoggerCtxKey).(*zerolog.Logger)
 	cfg := ctx.Value(enum.ConfigCtxKey).(*config.Config)
 	return &EcomCheckoutService{
-		DB:      db,
-		Log:     logger,
-		PG:      pg.NewClient(cfg.PGBaseURL, cfg.PGAppKey, cfg.PGAppSecret, cfg.PGMerchantName),
-		Email:   email.NewClient(cfg.BrevoAPIKey, cfg.BrevoSenderEmail, cfg.BrevoSenderName),
-		Voucher: NewEcomVoucherService(ctx, db),
-		AppURL:  cfg.AppURL,
+		DB:       db,
+		Log:      logger,
+		Midtrans: midtrans.NewClient(cfg.MidtransServerKey, cfg.MidtransIsProd),
+		Email:    email.NewClient(cfg.BrevoAPIKey, cfg.BrevoSenderEmail, cfg.BrevoSenderName),
+		Voucher:  NewEcomVoucherService(ctx, db),
+		AppURL:   cfg.AppURL,
 	}
 }
 
@@ -227,7 +226,7 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 	consumedCartIDs := make([]string, 0, len(lines))
 	ringkasan := make([]dto.CheckoutOrderSummary, 0, len(perTempat))
 	orderIDs := make([]string, 0, len(perTempat))
-	pgItems := make([]pg.CreatePaymentItem, 0, len(lines)+len(perTempat))
+	snapItems := make([]midtrans.ItemDetail, 0, len(lines)+len(perTempat)+1)
 	grandTotal, totalSubtotal, totalOngkir, totalPotongan := 0.0, 0.0, 0.0, 0.0
 
 	// Urutan tetap (rumah dulu, lalu toko) — iterasi map di Go acak, dan
@@ -400,17 +399,25 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 			return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to create order"}
 		}
 
+		// Baris untuk layar Midtrans. Dikirim sebagai total-per-baris dengan
+		// quantity 1, BUKAN harga satuan x qty: `unit_price` kita adalah
+		// lineTotal/qty yang bisa pecahan (mis. Rp 49.666,67 untuk paket
+		// grosir), sedangkan Midtrans menolak rupiah pecahan dan menolak
+		// kalau jumlah item_details tidak sama persis dengan gross_amount.
 		for _, it := range orderItems {
-			pgItems = append(pgItems, pg.CreatePaymentItem{
-				ProductID: it.ProductID, ProductCode: it.ProductID, ProductName: it.Name,
-				Price: it.UnitPrice, Quantity: it.Quantity,
+			snapItems = append(snapItems, midtrans.ItemDetail{
+				ID:       potongTeks(it.ProductID, 50),
+				Name:     potongTeks(it.Name+" x"+strconv.Itoa(it.Quantity), 50),
+				Price:    math.Round(it.UnitPrice * float64(it.Quantity)),
+				Quantity: 1,
 			})
 		}
 		if g.ShippingCost > 0 {
-			pgItems = append(pgItems, pg.CreatePaymentItem{
-				ProductID: "shipping", ProductCode: "shipping",
-				ProductName: fmt.Sprintf("Ongkir %s %s", courierName, serviceName),
-				Price:       g.ShippingCost, Quantity: 1,
+			snapItems = append(snapItems, midtrans.ItemDetail{
+				ID:       "shipping",
+				Name:     potongTeks(fmt.Sprintf("Ongkir %s %s", courierName, serviceName), 50),
+				Price:    math.Round(g.ShippingCost),
+				Quantity: 1,
 			})
 		}
 
@@ -458,66 +465,71 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 	paymentMode := "pg"
 	paymentURL := ""
 	paymentRef := ""
-	channelSaved := req.PaymentChannel
-	categorySaved := req.PaymentChannelCategory
-
-	// Kanal wajib HANYA saat PG menyala. Di sini, bukan di validasi struct,
-	// karena cuma di titik ini saklarnya diketahui.
-	if pgEnabled && req.PaymentChannel == "" {
-		tx.Rollback()
-		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Metode pembayaran belum dipilih"}
-	}
+	// Kanal tidak diketahui saat pesanan dibuat: Snap punya layar pemilih
+	// kanalnya sendiri. Yang mengisinya nanti webhook, dari `payment_type`.
+	channelSaved := ""
+	categorySaved := ""
 
 	if !pgEnabled {
-		// Transfer manual: jangan panggil PG sama sekali. Memanggilnya tetap
-		// gagal dan jatuh ke manual juga, tapi membuang 20 detik timeout di
-		// depan customer dan mengotori log dengan error yang bukan error.
+		// Transfer manual: jangan panggil gateway sama sekali. Memanggilnya
+		// tetap gagal dan jatuh ke manual juga, tapi membuang detik-detik
+		// timeout di depan customer dan mengotori log dengan error yang
+		// bukan error.
 		paymentMode = "manual"
-		channelSaved = ""
-		categorySaved = ""
-		s.Log.Info().Str("checkout_group", checkoutGroupID).Msg("PG dimatikan di pengaturan — checkout mode transfer manual")
+		s.Log.Info().Str("checkout_group", checkoutGroupID).Msg("Gateway dimatikan di pengaturan — checkout mode transfer manual")
 	} else {
-		callbackURL := strings.TrimRight(s.AppURL, "/") + "/api/v1/ecom/payments/webhook/pg"
-		successURL := strings.TrimRight(s.AppURL, "/") + "/shop/pesanan/" + orderIDs[0] + "?paid=1"
-		// Merchant name — samaran per request Bu Santi 28 Jul 2026.
-		merchantName := s.PG.MerchantName
-		if merchantName == "" {
-			merchantName = "Testing"
+		// Satu baris penyesuaian supaya jumlah item_details sama PERSIS
+		// dengan gross_amount. Potongan voucher belum terwakili di baris
+		// mana pun, dan pembulatan per baris bisa menyisakan selisih
+		// beberapa rupiah. Midtrans menolak seluruh transaksi kalau
+		// jumlahnya tidak klop, jadi selisihnya dinyatakan, bukan dibiarkan.
+		jumlahBaris := 0.0
+		for _, it := range snapItems {
+			jumlahBaris += it.Price * float64(it.Quantity)
 		}
-		pgReq := pg.CreatePaymentRequest{
-			Channel:     req.PaymentChannel,
-			TotalAmount: grandTotal,
-			// TrxID = id GRUP, bukan id pesanan: satu pembayaran menutup
-			// semua pesanan di dalamnya. Webhook mencarinya lewat
-			// checkout_group_id, dengan jalur lama (id pesanan) tetap
-			// dikenali untuk pesanan sebelum perubahan ini.
-			TrxID:          checkoutGroupID,
-			BillingEmail:   userEmail,
-			BillingName:    addr.RecipientName,
-			BillingPhone:   addr.RecipientPhone,
-			BillingAddress: addr.StreetAddress,
-			BillingID:      userID,
-			BillingUID:     userID,
-			CallbackURL:    callbackURL,
-			SuccessURL:     successURL,
-			Description:    fmt.Sprintf("Order #%s", orderIDs[0][:8]),
-			Merchant:       merchantName,
-			Remark:         "",
-			Item:           pgItems,
+		if selisih := math.Round(grandTotal) - jumlahBaris; selisih != 0 {
+			nama := "Penyesuaian"
+			if totalPotongan > 0 {
+				nama = "Potongan voucher"
+			}
+			snapItems = append(snapItems, midtrans.ItemDetail{
+				ID: "adjustment", Name: nama, Price: selisih, Quantity: 1,
+			})
 		}
-		pgCtx, pgCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer pgCancel()
-		pgResp, pgErr := s.PG.CreatePayment(pgCtx, pgReq)
-		if pgErr != nil {
-			s.Log.Warn().Err(pgErr).Str("checkout_group", checkoutGroupID).Str("channel", req.PaymentChannel).Msg("PG create payment failed, fallback manual")
+
+		snapReq := midtrans.SnapRequest{
+			TransactionDetails: midtrans.TransactionDetails{
+				// order_id = id GRUP, bukan id pesanan: satu pembayaran
+				// menutup semua pesanan di dalamnya. Webhook mencarinya
+				// lewat checkout_group_id, dengan jalur lama (id pesanan)
+				// tetap dikenali untuk pesanan sebelum 30 Okt 2026.
+				OrderID:     checkoutGroupID,
+				GrossAmount: math.Round(grandTotal),
+			},
+			ItemDetails: snapItems,
+			CustomerDetails: &midtrans.CustomerDetail{
+				FirstName: potongTeks(addr.RecipientName, 50),
+				Email:     userEmail,
+				Phone:     potongTeks(addr.RecipientPhone, 20),
+			},
+			Expiry: &midtrans.SnapExpiry{
+				StartTime: time.Now().Format("2006-01-02 15:04:05 -0700"),
+				Unit:      "hour",
+				// Sama dengan ecomUnpaidTTL. Kalau dua angka ini berbeda,
+				// salah satu akan menghanguskan pesanan lebih dulu dan yang
+				// lain tidak pernah terpakai.
+				Duration: 24,
+			},
 		}
-		if s.PG.IsConfigured() && pgResp != nil && pgResp.PaymentURL != "" {
-			paymentURL = pgResp.PaymentURL
+		snapResp, snapErr := s.Midtrans.CreateSnapToken(snapReq)
+		if snapErr != nil {
+			s.Log.Warn().Err(snapErr).Str("checkout_group", checkoutGroupID).Msg("Midtrans Snap gagal, jatuh ke transfer manual")
+		}
+		if s.Midtrans.IsConfigured() && snapResp != nil && snapResp.RedirectURL != "" {
+			paymentURL = snapResp.RedirectURL
+			paymentRef = snapResp.Token
 		} else {
 			paymentMode = "manual"
-		}
-		if pgResp != nil {
-			paymentRef = pgResp.PaymentID
 		}
 	}
 
@@ -575,23 +587,36 @@ func (s *EcomCheckoutService) minimalBelanja(location string) float64 {
 	return st.MinOrderAmount
 }
 
-// HandlePGNotification — webhook DOKU (via alifworks PG wrapper) setiap
-// payment status change. Update ecom_status + paid_at. Rollback stock kalau
-// FAILED/VOIDED.
+// perubahanPembayaran — hasil pembacaan satu notifikasi, sebelum ditulis.
+type perubahanPembayaran struct {
+	StatusBaru     string // "paid" atau "cancelled"
+	TandaiLunas    bool
+	KembalikanStok bool
+	Referensi      string // id transaksi di gateway
+	Kanal          string // payment_type Midtrans (qris, bank_transfer, gopay, ...)
+	AsalStatus     string // status mentah, untuk log
+}
+
+// terapkanStatusPembayaran — satu-satunya tempat status pembayaran ditulis
+// ke pesanan.
 //
-// DOKU response format kita return: {responseCode, responseMessage} — handler
-// yang bungkus (bukan default ApiResponse envelope) supaya DOKU parse OK.
-func (s *EcomCheckoutService) HandlePGNotification(notif pg.WebhookPayload) *dto.ApiError {
-	ref := notif.Order.InvoiceNumber
+// Dipisah dari pembacaan notifikasi dengan sengaja: jalur pembatalan di
+// repo ini sudah pernah menyimpang gara-gara logikanya disalin (lihat
+// catatan restoreStockForCancelled di CLAUDE.md). Jadi kalau nanti ada
+// sumber status kedua (mis. tombol sinkronisasi admin), ia memanggil fungsi
+// ini, bukan menyalin isinya.
+//
+// `ref` bisa berarti dua hal:
+//   - id GRUP checkout (sejak 30 Okt 2026): satu pembayaran, bisa lebih
+//     dari satu pesanan
+//   - id pesanan (pesanan lama, sebelum checkout lintas toko)
+//
+// Dicoba grup dulu; kalau kosong, jatuh ke id pesanan.
+func (s *EcomCheckoutService) terapkanStatusPembayaran(ref string, p perubahanPembayaran) *dto.ApiError {
 	if ref == "" {
-		return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Missing invoice_number"}
+		return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Missing order_id"}
 	}
 
-	// invoice_number bisa berarti dua hal:
-	//   - id GRUP checkout (sejak 30 Okt 2026) — satu pembayaran, bisa lebih
-	//     dari satu pesanan
-	//   - id pesanan (pesanan lama, sebelum checkout lintas toko)
-	// Dicoba grup dulu; kalau kosong, jatuh ke id pesanan.
 	var orders []entity.Order
 	if err := s.DB.Where("checkout_group_id = ? AND deleted_at IS NULL", ref).Find(&orders).Error; err != nil {
 		return &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to load orders"}
@@ -606,35 +631,13 @@ func (s *EcomCheckoutService) HandlePGNotification(notif pg.WebhookPayload) *dto
 
 	// Dulu di sini `order.OrderSource != "ecom"` — yang menolak SEMUA pesanan
 	// storefront sejak 21 Okt 2026, karena sejak itu pesanan toko rumah
-	// bersumber 'home'. Tidak pernah ketahuan hanya karena PG sedang
+	// bersumber 'home'. Tidak pernah ketahuan hanya karena gateway sedang
 	// dimatikan; begitu dinyalakan lagi, setiap pembayaran akan ditolak dan
 	// pesanan yang sudah dibayar tetap menggantung "belum bayar".
 	for i := range orders {
 		if orders[i].OrderSource != "ecom" && orders[i].OrderSource != "home" {
 			return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Not an ecom order"}
 		}
-	}
-
-	newStatus := ""
-	shouldRestoreStock := false
-	shouldMarkPaid := false
-
-	// DOKU transaction status: SUCCESS / FAILED / VOIDED. Pending state tidak
-	// ada karena PG hanya kirim event saat customer submit action (bukan saat
-	// initial VA generate).
-	switch strings.ToUpper(notif.Transaction.Status) {
-	case "SUCCESS":
-		newStatus = "paid"
-		shouldMarkPaid = true
-	case "FAILED":
-		newStatus = "cancelled"
-		shouldRestoreStock = true
-	case "VOIDED":
-		newStatus = "cancelled"
-		shouldRestoreStock = true
-	}
-	if newStatus == "" {
-		return nil // ignore unknown status
 	}
 
 	tx := s.DB.Begin()
@@ -655,16 +658,21 @@ func (s *EcomCheckoutService) HandlePGNotification(notif pg.WebhookPayload) *dto
 		if order.EcomStatus != nil {
 			currentEcom = *order.EcomStatus
 		}
-		if currentEcom == newStatus {
-			s.Log.Info().Str("order_id", orderID).Str("status", newStatus).Msg("PG webhook: duplicate, skip")
+		if currentEcom == p.StatusBaru {
+			s.Log.Info().Str("order_id", orderID).Str("status", p.StatusBaru).Msg("Webhook pembayaran: duplikat, dilewati")
 			continue
 		}
 
-		updates := map[string]interface{}{"ecom_status": newStatus}
-		if notif.Transaction.OriginalRequestID != "" {
-			updates["payment_reference"] = notif.Transaction.OriginalRequestID
+		updates := map[string]interface{}{"ecom_status": p.StatusBaru}
+		if p.Referensi != "" {
+			updates["payment_reference"] = p.Referensi
 		}
-		if shouldMarkPaid {
+		// Kanal baru diketahui setelah customer memilihnya di layar Snap,
+		// jadi pesanannya kosong sampai notifikasi pertama datang.
+		if p.Kanal != "" {
+			updates["payment_channel"] = p.Kanal
+		}
+		if p.TandaiLunas {
 			now := time.Now()
 			updates["payment_paid_at"] = now
 			updates["status"] = "completed" // POS side status
@@ -674,7 +682,7 @@ func (s *EcomCheckoutService) HandlePGNotification(notif pg.WebhookPayload) *dto
 			return &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to update order"}
 		}
 
-		if shouldRestoreStock {
+		if p.KembalikanStok {
 			var items []entity.OrderItem
 			tx.Where("order_id = ?", orderID).Find(&items)
 			// Tempat pergerakan diambil dari pesanannya, bukan selalu "home".
@@ -715,15 +723,16 @@ func (s *EcomCheckoutService) HandlePGNotification(notif pg.WebhookPayload) *dto
 
 	s.Log.Info().
 		Strs("order_ids", diproses).
-		Str("new_status", newStatus).
-		Str("pg_status", notif.Transaction.Status).
-		Str("channel", notif.Channel.ID).
-		Msg("PG notification processed")
+		Str("new_status", p.StatusBaru).
+		Str("gateway_status", p.AsalStatus).
+		Str("channel", p.Kanal).
+		Msg("Status pembayaran diterapkan")
 
 	// Email konfirmasi per pesanan — best-effort di goroutine, tidak block
-	// response webhook (DOKU retry kalau webhook lambat > 5 detik). Satu
-	// email per pesanan karena tiap pesanan punya kurir dan resinya sendiri.
-	if shouldMarkPaid {
+	// response webhook (Midtrans menganggap gagal kalau lambat dan mengirim
+	// ulang). Satu email per pesanan karena tiap pesanan punya kurir dan
+	// resinya sendiri.
+	if p.TandaiLunas {
 		for _, id := range diproses {
 			go s.sendOrderPaidEmail(id)
 		}
@@ -732,6 +741,51 @@ func (s *EcomCheckoutService) HandlePGNotification(notif pg.WebhookPayload) *dto
 	}
 
 	return nil
+}
+
+// HandleMidtransNotification — webhook Midtrans setiap kali status
+// pembayaran berubah.
+//
+// Verifikasi memakai signature_key = SHA512(order_id + status_code +
+// gross_amount + server_key). Berbeda dengan Biteship yang cuma punya token
+// tetap, tanda tangan ini terikat ke isi pesan, jadi notifikasi palsu tidak
+// bisa dibuat tanpa server key.
+func (s *EcomCheckoutService) HandleMidtransNotification(n midtrans.Notification) *dto.ApiError {
+	// Tanpa server key, VerifySignature melewatkan apa pun (mode stub untuk
+	// pengembangan). Di server yang key-nya lupa diisi, itu berarti siapa
+	// pun bisa menandai pesanan lunas. Jadi notifikasi hanya diterima kalau
+	// gateway-nya memang terpasang.
+	if !s.Midtrans.IsConfigured() {
+		return &dto.ApiError{StatusCode: fiber.ErrServiceUnavailable, Message: "Gateway pembayaran belum dikonfigurasi"}
+	}
+	if !s.Midtrans.VerifySignature(n.OrderID, n.StatusCode, n.GrossAmount, n.SignatureKey) {
+		s.Log.Warn().Str("order_id", n.OrderID).Msg("Webhook Midtrans: signature tidak cocok")
+		return &dto.ApiError{StatusCode: fiber.ErrUnauthorized, Message: "Invalid signature"}
+	}
+
+	p := perubahanPembayaran{
+		Referensi:  n.TransactionID,
+		Kanal:      n.PaymentType,
+		AsalStatus: n.TransactionStatus,
+	}
+	switch {
+	case midtrans.Lunas(n.TransactionStatus, n.FraudStatus):
+		p.StatusBaru = "paid"
+		p.TandaiLunas = true
+	case midtrans.Batal(n.TransactionStatus):
+		p.StatusBaru = "cancelled"
+		p.KembalikanStok = true
+	default:
+		// `pending` (VA terbit, belum dibayar) dan `capture` dengan
+		// fraud_status `challenge` sengaja tidak mengubah apa pun: yang
+		// pertama memang keadaan awal, yang kedua masih bisa dibatalkan
+		// Midtrans setelah ditinjau.
+		s.Log.Info().Str("order_id", n.OrderID).Str("status", n.TransactionStatus).
+			Str("fraud", n.FraudStatus).Msg("Webhook Midtrans: status belum final, diabaikan")
+		return nil
+	}
+
+	return s.terapkanStatusPembayaran(RefPembayaranAsli(n.OrderID), p)
 }
 
 // sendOrderPaidEmail — dipanggil setelah order transition ke paid.

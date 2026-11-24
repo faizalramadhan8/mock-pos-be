@@ -87,11 +87,13 @@ type CheckoutCreateRequest struct {
 	// payload lama ditolak 400 dengan jelas.
 	Groups []CheckoutGroupRequest `json:"groups" validate:"required,min=1,dive"`
 	Notes  string                 `json:"notes,omitempty"`
-	// PG channel yang customer pilih di checkout page (bca/bri/qris/ovo/dst).
-	// TIDAK `required`: di mode transfer manual tidak ada kanal untuk dipilih,
-	// jadi mewajibkannya membuat checkout manual selalu ditolak 400. Yang
-	// memeriksa kewajibannya adalah usecase, yang tahu saklar PG menyala atau
-	// tidak — validator struct tidak punya konteks itu.
+	// Tidak dipakai lagi sejak pindah ke Midtrans Snap (24 Nov 2026): kanal
+	// dipilih di layar Snap, bukan di sini, dan yang mengisi kolomnya di
+	// pesanan adalah webhook (dari `payment_type`).
+	//
+	// Field-nya dipertahankan dan tetap TIDAK `required` supaya bundel FE
+	// lama yang masih mengirimnya tidak ditolak 400 sebelum sempat ter-
+	// refresh. Isinya diabaikan.
 	PaymentChannel         string `json:"payment_channel,omitempty"`
 	PaymentChannelCategory string `json:"payment_channel_category,omitempty"`
 	// Selected cart items — kalau kosong = pakai SEMUA cart item.
@@ -217,8 +219,9 @@ type CustomerOrderDetail struct {
 
 	Payment struct {
 		Mode string `json:"mode"` // "pg" | "manual"
-		// PG DOKU (28 Jul 2026 — ganti Midtrans). PaymentURL = DOKU checkout link.
-		// Channel/Category snapshot pilihan customer untuk display badge di UI.
+		// Midtrans Snap. PaymentURL = halaman pembayaran yang customer buka.
+		// Channel baru terisi SETELAH customer memilihnya di layar Snap, jadi
+		// saat pesanan baru dibuat nilainya masih kosong.
 		PaymentURL      string  `json:"payment_url,omitempty"`
 		Channel         string  `json:"channel,omitempty"`
 		ChannelCategory string  `json:"channel_category,omitempty"`

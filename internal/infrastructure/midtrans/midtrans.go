@@ -2,6 +2,7 @@ package midtrans
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
@@ -9,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -40,6 +43,14 @@ func (c *Client) baseURL() string {
 		return "https://app.midtrans.com/snap/v1"
 	}
 	return "https://app.sandbox.midtrans.com/snap/v1"
+}
+
+// apiBaseURL — Core API, host-nya BEDA dari Snap. Dipakai cek status.
+func (c *Client) apiBaseURL() string {
+	if c.IsProd {
+		return "https://api.midtrans.com"
+	}
+	return "https://api.sandbox.midtrans.com"
 }
 
 type ItemDetail struct {
@@ -161,4 +172,83 @@ type Notification struct {
 	FraudStatus       string `json:"fraud_status,omitempty"`
 	SettlementTime    string `json:"settlement_time,omitempty"`
 	GrossAmount       string `json:"gross_amount"`
+}
+
+// StatusResponse — GET /v2/{order_id}/status.
+type StatusResponse struct {
+	StatusCode        string `json:"status_code"`
+	StatusMessage     string `json:"status_message"`
+	TransactionID     string `json:"transaction_id"`
+	TransactionStatus string `json:"transaction_status"`
+	PaymentType       string `json:"payment_type"`
+	OrderID           string `json:"order_id"`
+	GrossAmount       string `json:"gross_amount"`
+	FraudStatus       string `json:"fraud_status"`
+}
+
+// GetStatus — tanya Midtrans status sebuah order_id.
+//
+// Dipakai dua tempat: self-heal saat customer membuka halaman pesanan, dan
+// sebelum membuat ulang link bayar (cegah dobel tagih kalau ternyata sudah
+// lunas tapi webhooknya tidak sampai).
+//
+// 404 dari Midtrans berarti transaksinya memang belum pernah ada, bukan
+// kegagalan sistem, jadi dikembalikan sebagai (nil, nil) supaya pemanggil
+// tidak perlu membedakan galat jaringan dari "belum ada".
+func (c *Client) GetStatus(ctx context.Context, orderID string) (*StatusResponse, error) {
+	if !c.IsConfigured() || orderID == "" {
+		return nil, nil
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, "GET", c.apiBaseURL()+"/v2/"+url.PathEscape(orderID)+"/status", nil)
+	if err != nil {
+		return nil, err
+	}
+	auth := base64.StdEncoding.EncodeToString([]byte(c.ServerKey + ":"))
+	httpReq.Header.Set("Authorization", "Basic "+auth)
+	httpReq.Header.Set("Accept", "application/json")
+
+	resp, err := c.http.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+
+	var out StatusResponse
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		return nil, fmt.Errorf("midtrans status decode: %w (body: %s)", err, string(respBody))
+	}
+	// 404/"Transaction doesn\'t exist" — belum ada transaksinya.
+	if resp.StatusCode == http.StatusNotFound || out.StatusCode == "404" {
+		return nil, nil
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("midtrans status error (%d): %s", resp.StatusCode, out.StatusMessage)
+	}
+	return &out, nil
+}
+
+// Lunas — benar kalau status transaksi berarti uangnya sudah diterima.
+//
+// `capture` khusus kartu kredit: uangnya baru benar-benar aman kalau
+// fraud_status `accept`. Saat `challenge`, Midtrans menahan transaksinya
+// untuk ditinjau manual, jadi menganggapnya lunas berarti mengirim barang
+// untuk pembayaran yang masih bisa dibatalkan.
+func Lunas(transactionStatus, fraudStatus string) bool {
+	switch strings.ToLower(transactionStatus) {
+	case "settlement":
+		return true
+	case "capture":
+		return strings.ToLower(fraudStatus) != "challenge"
+	}
+	return false
+}
+
+// Batal — status akhir yang berarti pembayaran tidak akan pernah terjadi.
+func Batal(transactionStatus string) bool {
+	switch strings.ToLower(transactionStatus) {
+	case "deny", "cancel", "expire", "failure":
+		return true
+	}
+	return false
 }

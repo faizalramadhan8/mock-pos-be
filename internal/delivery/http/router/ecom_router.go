@@ -134,8 +134,8 @@ func UseEcomPublicRouter(ctx context.Context, r fiber.Router) {
 	// Dulu di UseEcomCustomerRouter (via r.Post parent) tapi tetap kena JWT check
 	// karena Fiber Group middleware apply per prefix. Bu Santi 28 Jul 2026.
 	//   - Biteship: kurir kirim event tracking (verify HMAC di handler)
-	//   - PG DOKU:  payment gateway kirim status change (DOKU-standard response)
-	g.Post("/payments/webhook/pg", checkoutCtrl.PGWebhook)
+	//   - Midtrans: gateway kirim status change (verify signature_key di handler)
+	g.Post("/payments/webhook/midtrans", checkoutCtrl.MidtransWebhook)
 	g.Post("/shipping/webhook/biteship", checkoutCtrl.BiteshipWebhook)
 	// Maps API — public (dipakai FE address form saat register / add address).
 	// Rate limit di Biteship side; kita cache 60s di FE untuk cegah spam.
@@ -199,7 +199,7 @@ func UseEcomCustomerRouter(ctx context.Context, r fiber.Router) {
 	g.Post("/products/:id/restock-alert", restockCtrl.Subscribe)
 	g.Delete("/products/:id/restock-alert", restockCtrl.Unsubscribe)
 
-	// Webhooks Biteship + PG di-mount di UseEcomPublicRouter supaya BEBAS
+	// Webhooks Biteship + Midtrans di-mount di UseEcomPublicRouter supaya BEBAS
 	// middleware AllowEcomCustomer. Register di sini dulu bikin 401 karena
 	// Fiber Group middleware apply per prefix `/ecom/*`, meskipun route di
 	// register di parent r. Bu Santi 28 Jul 2026.

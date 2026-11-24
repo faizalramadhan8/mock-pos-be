@@ -128,7 +128,7 @@ func (s *Scheduler) Start() {
 }
 
 // ecomUnpaidTTL — batas sabar menunggu pembayaran online. 24 jam sama dengan
-// masa berlaku link pembayaran DOKU, jadi order yang lewat ini sudah pasti
+// masa berlaku link pembayaran Midtrans Snap, jadi order yang lewat ini pasti
 // tidak bisa dibayar lagi lewat link yang sama.
 //
 // PENTING: angka ini berasal dari masa berlaku link payment gateway. Untuk

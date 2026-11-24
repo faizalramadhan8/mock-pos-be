@@ -608,8 +608,8 @@ func buildEcomOrderDetail(order *entity.Order) *dto.CustomerOrderDetail {
 		detail.Shipping.Address.Zipcode = extractSnapshotField(snap, "zipcode")
 		detail.Shipping.Address.Notes = extractSnapshotField(snap, "notes")
 	}
-	// Payment — PG DOKU (28 Jul 2026). Admin cukup lihat mode + channel +
-	// reference; tombol "Bayar" hanya di sisi customer.
+	// Admin cukup melihat mode, kanal, dan referensinya; tombol "Bayar"
+	// hanya ada di sisi customer.
 	if order.PaymentURL != nil && *order.PaymentURL != "" && !isStubToken(*order.PaymentURL) {
 		detail.Payment.Mode = "pg"
 		// PaymentURL sengaja tidak di-expose ke admin — supaya admin tidak

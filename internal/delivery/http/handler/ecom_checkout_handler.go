@@ -10,7 +10,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	// Midtrans deprecated 28 Jul 2026 — kode di-preserve untuk rollback path.
 	// "github.com/faizalramadhan/pos-be/internal/infrastructure/midtrans"
-	"github.com/faizalramadhan/pos-be/internal/infrastructure/pg"
+	"github.com/faizalramadhan/pos-be/internal/infrastructure/midtrans"
 	"github.com/faizalramadhan/pos-be/pkg/util"
 	"github.com/rs/zerolog"
 	"gorm.io/gorm"
@@ -114,47 +114,38 @@ func (ctrl *EcomCheckoutController) CreateOrder(c *fiber.Ctx) error {
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Order created", Body: resp})
 }
 
-// PGWebhook — public endpoint, tanpa JWT. DOKU (via alifworks PG wrapper)
-// POST notification tiap payment status change. Response format WAJIB DOKU-
-// standard {responseCode, responseMessage} — kalau tidak, DOKU treat as
-// failure dan retry infinitely.
+// MidtransWebhook — public endpoint, tanpa JWT. Midtrans POST notifikasi
+// tiap kali status pembayaran berubah.
 //
-// Signature verify (HMAC-SHA256 dari header `Signature`) di-skip untuk
-// sekarang — sandbox tidak enforce, dan spec HMAC key belum di-share PG
-// team. Prod TODO: verify pakai PGWebhookSecret.
-//
-// Kode Midtrans webhook lama di-preserve di git history — kalau perlu
-// rollback tinggal git revert commit yang comment out midtrans import + call
-// site di ecom_checkout_usecase.go.
-func (ctrl *EcomCheckoutController) PGWebhook(c *fiber.Ctx) error {
-	var notif pg.WebhookPayload
-	if err := c.BodyParser(&notif); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"responseCode":    "5000700",
-			"responseMessage": "Invalid payload",
-		})
+// Kode balasan menentukan apakah Midtrans mengirim ulang:
+//   - 200 untuk berhasil DAN untuk hal yang mengirim ulang tidak akan
+//     memperbaikinya (pesanan tidak ditemukan, status belum final)
+//   - 401 untuk tanda tangan yang tidak cocok, supaya percobaan pemalsuan
+//     terlihat di dasbor Midtrans, bukan ditelan diam-diam
+//   - 5xx untuk kegagalan di sisi kita, karena di situlah kiriman ulang
+//     justru berguna
+func (ctrl *EcomCheckoutController) MidtransWebhook(c *fiber.Ctx) error {
+	var n midtrans.Notification
+	if err := c.BodyParser(&n); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"status": "invalid payload"})
 	}
-	if fail := ctrl.Checkout.HandlePGNotification(notif); fail != nil {
+	if fail := ctrl.Checkout.HandleMidtransNotification(n); fail != nil {
 		ctrl.Log.Warn().
-			Str("invoice", notif.Order.InvoiceNumber).
-			Str("status", notif.Transaction.Status).
+			Str("order_id", n.OrderID).
+			Str("status", n.TransactionStatus).
 			Str("err", fail.Message).
-			Msg("PG webhook handle failed")
-		// Tetap 200 supaya PG tidak retry infinite — log warn saja.
-		return c.JSON(fiber.Map{
-			"responseCode":    "2000700",
-			"responseMessage": "Logged",
-		})
+			Msg("Webhook Midtrans gagal diproses")
+		if fail.StatusCode.Code == fiber.StatusNotFound {
+			return c.JSON(fiber.Map{"status": "ignored"})
+		}
+		return c.Status(fail.StatusCode.Code).JSON(fiber.Map{"status": fail.Message})
 	}
 	ctrl.Log.Info().
-		Str("invoice", notif.Order.InvoiceNumber).
-		Str("status", notif.Transaction.Status).
-		Str("channel", notif.Channel.ID).
-		Msg("PG webhook processed OK")
-	return c.JSON(fiber.Map{
-		"responseCode":    "2000700",
-		"responseMessage": "Success",
-	})
+		Str("order_id", n.OrderID).
+		Str("status", n.TransactionStatus).
+		Str("channel", n.PaymentType).
+		Msg("Webhook Midtrans diproses")
+	return c.JSON(fiber.Map{"status": "ok"})
 }
 
 // BiteshipWebhook — public endpoint. Biteship POST setiap status change
