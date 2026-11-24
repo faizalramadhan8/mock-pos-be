@@ -5,15 +5,15 @@ package dto
 // dihitung via LEFT JOIN ke ecom orders.
 
 type EcomAdminCustomerListItem struct {
-	ID            string   `json:"id"`
-	FullName      string   `json:"full_name"`
-	Email         string   `json:"email"`
-	Phone         string   `json:"phone"`
-	IsActive      bool     `json:"is_active"`
-	OrderCount    int      `json:"order_count"`     // hanya ecom orders (bukan POS)
-	TotalSpent    float64  `json:"total_spent"`     // sum(orders.total) status=completed
-	LastOrderDate *string  `json:"last_order_date"` // ISO 8601, null kalau belum pernah order
-	CreatedAt     string   `json:"created_at"`
+	ID            string  `json:"id"`
+	FullName      string  `json:"full_name"`
+	Email         string  `json:"email"`
+	Phone         string  `json:"phone"`
+	IsActive      bool    `json:"is_active"`
+	OrderCount    int     `json:"order_count"`     // hanya ecom orders (bukan POS)
+	TotalSpent    float64 `json:"total_spent"`     // sum(orders.total) status=completed
+	LastOrderDate *string `json:"last_order_date"` // ISO 8601, null kalau belum pernah order
+	CreatedAt     string  `json:"created_at"`
 }
 
 type EcomAdminCustomerListResponse struct {
@@ -31,10 +31,10 @@ type EcomAdminCustomerDetail struct {
 	// Address book count (bukan detail) — signal kalau customer verified alamat.
 	AddressCount int `json:"address_count"`
 	// Aggregate lain
-	AvgOrderValue float64 `json:"avg_order_value"`
-	CompletedCount int    `json:"completed_count"`
-	PendingCount   int    `json:"pending_count"`
-	CancelledCount int    `json:"cancelled_count"`
+	AvgOrderValue  float64 `json:"avg_order_value"`
+	CompletedCount int     `json:"completed_count"`
+	PendingCount   int     `json:"pending_count"`
+	CancelledCount int     `json:"cancelled_count"`
 }
 
 type EcomAdminCustomerOrderRow struct {

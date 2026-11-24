@@ -1,10 +1,10 @@
 package dto
 
 type CreateRefundRequest struct {
-	OrderID string                   `json:"order_id" validate:"required"`
+	OrderID string                    `json:"order_id" validate:"required"`
 	Items   []CreateRefundItemRequest `json:"items" validate:"required,min=1"`
-	Amount  float64                  `json:"amount"`
-	Reason  string                   `json:"reason"`
+	Amount  float64                   `json:"amount"`
+	Reason  string                    `json:"reason"`
 }
 
 type CreateRefundItemRequest struct {

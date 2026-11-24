@@ -19,17 +19,17 @@ type EcomAdminProductResponse struct {
 	Image        string   `json:"image,omitempty"`
 
 	// Ecom fields (editable via PATCH /ecom-fields)
-	StockEcom       int      `json:"stock_ecom"`
-	EcomPrice       *float64 `json:"ecom_price"`
-	EcomMemberPrice *float64 `json:"ecom_member_price"`
-	EcomIsAvailable bool     `json:"ecom_is_available"`
-	EcomDescription *string  `json:"ecom_description"`
-	EcomImage       *string  `json:"ecom_image"`
-	EcomImages      []string `json:"ecom_images"`
-	EcomCategoryID  *string  `json:"ecom_category_id"`
-	EcomCategoryName string  `json:"ecom_category_name,omitempty"`
-	EcomWeightGrams *int     `json:"ecom_weight_grams"`
-	EcomMinOrder    int      `json:"ecom_min_order"`
+	StockEcom        int      `json:"stock_ecom"`
+	EcomPrice        *float64 `json:"ecom_price"`
+	EcomMemberPrice  *float64 `json:"ecom_member_price"`
+	EcomIsAvailable  bool     `json:"ecom_is_available"`
+	EcomDescription  *string  `json:"ecom_description"`
+	EcomImage        *string  `json:"ecom_image"`
+	EcomImages       []string `json:"ecom_images"`
+	EcomCategoryID   *string  `json:"ecom_category_id"`
+	EcomCategoryName string   `json:"ecom_category_name,omitempty"`
+	EcomWeightGrams  *int     `json:"ecom_weight_grams"`
+	EcomMinOrder     int      `json:"ecom_min_order"`
 }
 
 // NullableInt — helper untuk distinguish "field tidak dikirim" (nil pointer)

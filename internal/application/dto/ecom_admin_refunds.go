@@ -4,7 +4,7 @@ package dto
 
 type EcomRefundCreateRequest struct {
 	OrderID     string  `json:"order_id" validate:"required"`
-	ComplaintID string  `json:"complaint_id"`               // optional
+	ComplaintID string  `json:"complaint_id"` // optional
 	Amount      float64 `json:"amount" validate:"required,gt=0"`
 	Method      string  `json:"method" validate:"required,oneof=transfer_bank ewallet cash voucher other"`
 	Note        string  `json:"note"`

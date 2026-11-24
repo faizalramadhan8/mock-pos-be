@@ -51,10 +51,10 @@ type Config struct {
 	// FE tidak pegang credentials (cegah expose sample-secret di devtools).
 	// Kalau BaseURL/AppKey/AppSecret kosong = stub mode (fake payment_url).
 	// Docs: postman collection Payment Gateway v2 - DOKU.
-	PGBaseURL       string `koanf:"PG_BASE_URL"`       // e.g. https://api-pgsanbox.alifworks.net
-	PGAppKey        string `koanf:"PG_APP_KEY"`        // Basic Auth username
-	PGAppSecret     string `koanf:"PG_APP_SECRET"`     // Basic Auth password
-	PGMerchantName  string `koanf:"PG_MERCHANT_NAME"`  // samaran, e.g. "Testing"
+	PGBaseURL      string `koanf:"PG_BASE_URL"`      // e.g. https://api-pgsanbox.alifworks.net
+	PGAppKey       string `koanf:"PG_APP_KEY"`       // Basic Auth username
+	PGAppSecret    string `koanf:"PG_APP_SECRET"`    // Basic Auth password
+	PGMerchantName string `koanf:"PG_MERCHANT_NAME"` // samaran, e.g. "Testing"
 	// PGWebhookSecret — reserved untuk HMAC verify DOKU notification. Kalau
 	// kosong = skip verify (dev/sandbox). Prod wajib set.
 	PGWebhookSecret string `koanf:"PG_WEBHOOK_SECRET"`

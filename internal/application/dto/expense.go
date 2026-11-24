@@ -75,12 +75,12 @@ type ExpenseCategoryBreakdown struct {
 type ProfitLossResponse struct {
 	From             string                     `json:"from"`
 	To               string                     `json:"to"`
-	Revenue          float64                    `json:"revenue"`            // SUM(order_items.unit_price * qty)
-	COGS             float64                    `json:"cogs"`               // HPP — SUM(order_items.purchase_price * qty)
-	GrossProfit      float64                    `json:"gross_profit"`       // Revenue - COGS
-	ExpenseTotal     float64                    `json:"expense_total"`      // SUM(expenses.amount)
-	ExpenseBreakdown []ExpenseCategoryBreakdown `json:"expense_breakdown"`  // per kategori
-	NetProfit        float64                    `json:"net_profit"`         // GrossProfit - ExpenseTotal
+	Revenue          float64                    `json:"revenue"`           // SUM(order_items.unit_price * qty)
+	COGS             float64                    `json:"cogs"`              // HPP — SUM(order_items.purchase_price * qty)
+	GrossProfit      float64                    `json:"gross_profit"`      // Revenue - COGS
+	ExpenseTotal     float64                    `json:"expense_total"`     // SUM(expenses.amount)
+	ExpenseBreakdown []ExpenseCategoryBreakdown `json:"expense_breakdown"` // per kategori
+	NetProfit        float64                    `json:"net_profit"`        // GrossProfit - ExpenseTotal
 	TotalOrders      int                        `json:"total_orders"`
 
 	// ─── Cash Flow (Opsi B — view cash basis untuk Bu Santi) ─────────────
@@ -88,8 +88,8 @@ type ProfitLossResponse struct {
 	// SupplierPaid = pembelian dari faktur yang sudah lunas di periode ini.
 	// CashOutTotal = SupplierPaid + ExpenseTotal (total uang keluar real).
 	// CashDiff     = Revenue - CashOutTotal (selisih kas, BUKAN profit).
-	SupplierPaid      float64 `json:"supplier_paid"`
-	SupplierUnpaid    float64 `json:"supplier_unpaid"`     // info: faktur tempo blm lunas (cash flow risk)
-	CashOutTotal      float64 `json:"cash_out_total"`
-	CashDiff          float64 `json:"cash_diff"`
+	SupplierPaid   float64 `json:"supplier_paid"`
+	SupplierUnpaid float64 `json:"supplier_unpaid"` // info: faktur tempo blm lunas (cash flow risk)
+	CashOutTotal   float64 `json:"cash_out_total"`
+	CashDiff       float64 `json:"cash_diff"`
 }

@@ -33,8 +33,8 @@ type Client struct {
 	// Kosong = kurir instan tidak akan muncul sama sekali.
 	OriginLat *float64
 	OriginLng *float64
-	Couriers     string // comma-separated: "jne,jnt,sicepat"
-	FlatBase     int    // fallback stub Rp/kg
+	Couriers  string // comma-separated: "jne,jnt,sicepat"
+	FlatBase  int    // fallback stub Rp/kg
 	// Origin (shipper) info untuk Create Order API (bukan cuma rate lookup).
 	OriginName    string
 	OriginPhone   string
@@ -182,13 +182,13 @@ type Item struct {
 }
 
 type RateRequest struct {
-	DestinationAreaID   string
-	DestinationPostal   string
-	DestinationLat      *float64
-	DestinationLng      *float64
-	Items               []Item
+	DestinationAreaID string
+	DestinationPostal string
+	DestinationLat    *float64
+	DestinationLng    *float64
+	Items             []Item
 	// TotalWeightGrams — dipakai stub fallback. Real Biteship pakai items[].weight.
-	TotalWeightGrams    int
+	TotalWeightGrams int
 }
 
 // GetRates — Biteship POST /v1/rates/couriers. Kirim origin+destination
@@ -411,18 +411,18 @@ func (c *Client) CreateOrder(req CreateOrderRequest) (*CreateOrderResponse, erro
 	}
 
 	body := map[string]interface{}{
-		"shipper_contact_name":       c.OriginName,
-		"shipper_contact_phone":      c.OriginPhone,
-		"origin_contact_name":        c.OriginName,
-		"origin_contact_phone":       c.OriginPhone,
-		"origin_address":             c.OriginAddress,
-		"destination_contact_name":   req.DestinationName,
-		"destination_contact_phone":  req.DestinationPhone,
-		"destination_address":        req.DestinationAddress,
-		"courier_company":            req.CourierCode,
-		"courier_type":               req.CourierService,
-		"delivery_type":              "now",
-		"items":                      c.itemsForRequest(RateRequest{Items: req.Items}),
+		"shipper_contact_name":      c.OriginName,
+		"shipper_contact_phone":     c.OriginPhone,
+		"origin_contact_name":       c.OriginName,
+		"origin_contact_phone":      c.OriginPhone,
+		"origin_address":            c.OriginAddress,
+		"destination_contact_name":  req.DestinationName,
+		"destination_contact_phone": req.DestinationPhone,
+		"destination_address":       req.DestinationAddress,
+		"courier_company":           req.CourierCode,
+		"courier_type":              req.CourierService,
+		"delivery_type":             "now",
+		"items":                     c.itemsForRequest(RateRequest{Items: req.Items}),
 	}
 	if c.OriginNote != "" {
 		body["origin_note"] = c.OriginNote

@@ -5,6 +5,8 @@ type CreateMemberRequest struct {
 	Phone        string `json:"phone" validate:"required"`
 	Address      string `json:"address" validate:"omitempty"`
 	MemberNumber string `json:"member_number" validate:"omitempty,max=50"`
+	// MemberClass: platinum/gold/silver, kosong = belum dikelompokkan.
+	MemberClass string `json:"member_class" validate:"omitempty,oneof=platinum gold silver"`
 }
 
 type UpdateMemberRequest struct {
@@ -12,16 +14,22 @@ type UpdateMemberRequest struct {
 	Phone        string `json:"phone" validate:"omitempty"`
 	Address      string `json:"address" validate:"omitempty"`
 	MemberNumber string `json:"member_number" validate:"omitempty,max=50"`
+	// MemberClass dikirim sebagai POINTER supaya tiga keadaan bisa dibedakan:
+	// tidak dikirim = jangan diubah, string kosong = lepas kelasnya, berisi
+	// nilai = pindah kelas. Tanpa pembedaan itu Bu Santi tidak bisa
+	// membatalkan pengelompokan setelah salah tandai.
+	MemberClass *string `json:"member_class" validate:"omitempty,oneof=platinum gold silver"`
 }
 
 type MemberResponse struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Phone        string `json:"phone"`
-	Address      string `json:"address,omitempty"`
-	MemberNumber string `json:"member_number,omitempty"`
-	Points       int    `json:"points"`
-	CreatedAt    string `json:"created_at"`
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Phone        string  `json:"phone"`
+	Address      string  `json:"address,omitempty"`
+	MemberNumber string  `json:"member_number,omitempty"`
+	Points       int     `json:"points"`
+	MemberClass  *string `json:"member_class,omitempty"`
+	CreatedAt    string  `json:"created_at"`
 }
 
 // MemberPointMovementResponse - 1 row riwayat poin per member.

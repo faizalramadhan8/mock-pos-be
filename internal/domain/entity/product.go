@@ -104,10 +104,19 @@ type ProductPriceTier struct {
 	ProductID string  `gorm:"column:product_id;type:varchar(36);not null" json:"product_id"`
 	MinQty    int     `gorm:"column:min_qty;type:int;not null" json:"min_qty"`
 	Price     float64 `gorm:"type:decimal(15,2);not null" json:"price"`
-	// TargetType: 'all_customers' | 'all_members' | 'member_specific'.
+	// TargetType:
 	//   all_customers   — siapa saja, termasuk walk-in tanpa kartu member.
 	//   all_members     — semua member terdaftar, tapi bukan walk-in.
+	//   class_platinum  — member berkelas Platinum saja.
+	//   class_gold      — member berkelas Gold saja.
+	//   class_silver    — member berkelas Silver saja.
 	//   member_specific — hanya member di whitelist (lihat Members).
+	//
+	// Tiga target kelas (4 Nov 2026) cocok PERSIS, tanpa urutan bertingkat:
+	// member Platinum TIDAK otomatis kebagian tier Gold. Kalau sebuah harga
+	// dimaksudkan untuk dua kelas, buat tiernya dua kali. Dibuat begitu
+	// karena bertingkat berarti promo Silver ikut berlaku untuk Platinum,
+	// dan itu kebalikan dari maksud mengelompokkan member.
 	// 'all_members' sempat dihapus 20 Jun 2026 (di-rename jadi all_customers)
 	// lalu diminta kembali oleh Bu Santi 30 Okt 2026 sebagai pilihan KETIGA —
 	// dia butuh keduanya: ada promo untuk umum, ada yang khusus member.

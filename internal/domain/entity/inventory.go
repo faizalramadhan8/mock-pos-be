@@ -3,12 +3,12 @@ package entity
 import "time"
 
 type StockMovement struct {
-	ID            string    `gorm:"type:varchar(36);primary_key;not null" json:"id"`
-	ProductID     string    `gorm:"type:varchar(36);not null" json:"product_id"`
-	Product       *Product  `gorm:"foreignKey:ProductID" json:"product,omitempty"`
-	Type          string    `gorm:"type:varchar(10);not null" json:"type"`
-	Quantity      int       `gorm:"type:int;not null;default:0" json:"quantity"`
-	UnitType      string    `gorm:"type:varchar(20);not null;default:'individual'" json:"unit_type"`
+	ID        string   `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ProductID string   `gorm:"type:varchar(36);not null" json:"product_id"`
+	Product   *Product `gorm:"foreignKey:ProductID" json:"product,omitempty"`
+	Type      string   `gorm:"type:varchar(10);not null" json:"type"`
+	Quantity  int      `gorm:"type:int;not null;default:0" json:"quantity"`
+	UnitType  string   `gorm:"type:varchar(20);not null;default:'individual'" json:"unit_type"`
 	// Location — tempat stoknya bergerak: 'store' (Bekasi) atau 'home'.
 	// Tanpa ini Pergerakan Stok mencampur dua tempat.
 	Location      string    `gorm:"type:varchar(10);not null;default:'store'" json:"location"`

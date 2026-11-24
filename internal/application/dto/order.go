@@ -1,29 +1,29 @@
 package dto
 
 type CreateOrderRequest struct {
-	Items              []CreateOrderItemRequest   `json:"items" validate:"required,min=1"`
-	Subtotal           float64                    `json:"subtotal"`
-	PPNRate            float64                    `json:"ppn_rate"`
-	PPN                float64                    `json:"ppn"`
-	Total              float64                    `json:"total"`
-	Payment            string                     `json:"payment" validate:"required,oneof=cash card transfer qris"`
+	Items    []CreateOrderItemRequest `json:"items" validate:"required,min=1"`
+	Subtotal float64                  `json:"subtotal"`
+	PPNRate  float64                  `json:"ppn_rate"`
+	PPN      float64                  `json:"ppn"`
+	Total    float64                  `json:"total"`
+	Payment  string                   `json:"payment" validate:"required,oneof=cash card transfer qris"`
 	// Payments is the split-payment breakdown. When present, sum of amounts
 	// must be >= Total. When absent, the full Total is treated as paid with
 	// the single Payment method (backward-compat with simple checkout).
 	Payments           []CreateOrderPaymentRequest `json:"payments,omitempty"`
-	Customer           string                     `json:"customer"`
-	CustomerPhone      string                     `json:"customer_phone,omitempty"`
-	MemberID           *string                    `json:"member_id,omitempty"`
-	PaymentProof       string                     `json:"payment_proof"`
-	OrderDiscountType  string                     `json:"order_discount_type"`
-	OrderDiscountValue float64                    `json:"order_discount_value"`
-	OrderDiscount      float64                    `json:"order_discount"`
+	Customer           string                      `json:"customer"`
+	CustomerPhone      string                      `json:"customer_phone,omitempty"`
+	MemberID           *string                     `json:"member_id,omitempty"`
+	PaymentProof       string                      `json:"payment_proof"`
+	OrderDiscountType  string                      `json:"order_discount_type"`
+	OrderDiscountValue float64                     `json:"order_discount_value"`
+	OrderDiscount      float64                     `json:"order_discount"`
 	// ClientRequestID — UUID per checkout attempt dari FE. BE simpan di
 	// Redis 5 menit. Submit ulang dengan ID sama → return order existing
 	// (idempotent). Cegah duplikat saat network slow / kasir double-click
 	// / refresh-then-resubmit. Insiden 16 Jun 2026: 1 QRIS bayar 1x, sistem
 	// catat 2 order (gap 17 menit) karena sinyal lambat + reload.
-	ClientRequestID    string                     `json:"client_request_id,omitempty"`
+	ClientRequestID string `json:"client_request_id,omitempty"`
 }
 
 type CreateOrderPaymentRequest struct {
@@ -58,17 +58,17 @@ type CreatePendingOrderRequest struct {
 type CreateOrderItemRequest struct {
 	// ProductID: required UNLESS RedeemableItemID set (redeem row).
 	// Validation: exactly one of {ProductID, RedeemableItemID} non-empty.
-	ProductID        string  `json:"product_id"`
-	RedeemableItemID *string `json:"redeemable_item_id,omitempty"`
-	Name             string  `json:"name" validate:"required"`
-	Quantity       int      `json:"quantity" validate:"required,min=1"`
-	UnitType       string   `json:"unit_type"`
-	UnitPrice      float64  `json:"unit_price"`
-	PurchasePrice  float64  `json:"purchase_price,omitempty"`
-	RegularPrice   *float64 `json:"regular_price,omitempty"`
-	DiscountType   string   `json:"discount_type"`
-	DiscountValue  float64  `json:"discount_value"`
-	DiscountAmount float64  `json:"discount_amount"`
+	ProductID        string   `json:"product_id"`
+	RedeemableItemID *string  `json:"redeemable_item_id,omitempty"`
+	Name             string   `json:"name" validate:"required"`
+	Quantity         int      `json:"quantity" validate:"required,min=1"`
+	UnitType         string   `json:"unit_type"`
+	UnitPrice        float64  `json:"unit_price"`
+	PurchasePrice    float64  `json:"purchase_price,omitempty"`
+	RegularPrice     *float64 `json:"regular_price,omitempty"`
+	DiscountType     string   `json:"discount_type"`
+	DiscountValue    float64  `json:"discount_value"`
+	DiscountAmount   float64  `json:"discount_amount"`
 	// RedeemWithPoints: kalau true, item ini dibayar dari member.points
 	// (tebus barang). UnitPrice × Quantity dipotong dari saldo poin.
 	// Harga item tidak include cash subtotal — supaya tidak earn poin lagi.
@@ -113,8 +113,8 @@ type OrderResponse struct {
 	// pada order ini. PointsEarned = poin yang didapat (kelipatan 100k).
 	// Dua field ini snapshot di response untuk display di receipt + UI;
 	// source of truth tetap di member_point_movements.
-	PointsUsed   int `json:"points_used,omitempty"`
-	PointsEarned int `json:"points_earned,omitempty"`
+	PointsUsed   int    `json:"points_used,omitempty"`
+	PointsEarned int    `json:"points_earned,omitempty"`
 	CreatedBy    string `json:"created_by"`
 	CreatedAt    string `json:"created_at"`
 	// Payment edit audit (migration 000045). NULL = never edited.
@@ -184,11 +184,11 @@ type OrderAggregateRequest struct {
 }
 
 type AggregateTopProduct struct {
-	ProductID  string  `json:"product_id"`
-	Name       string  `json:"name"`
-	Qty        int     `json:"qty"`
-	Revenue    float64 `json:"revenue"`
-	AvgPrice   float64 `json:"avg_price"`
+	ProductID string  `json:"product_id"`
+	Name      string  `json:"name"`
+	Qty       int     `json:"qty"`
+	Revenue   float64 `json:"revenue"`
+	AvgPrice  float64 `json:"avg_price"`
 }
 
 type AggregateMember struct {
@@ -208,11 +208,11 @@ type AggregatePaymentBreakdown struct {
 }
 
 type AggregateCashier struct {
-	CashierID         string                      `json:"cashier_id"`
-	Name              string                      `json:"name"`
-	Orders            int                         `json:"orders"`
-	Revenue           float64                     `json:"revenue"`
-	PaymentBreakdown  []AggregatePaymentBreakdown `json:"payment_breakdown"`
+	CashierID        string                      `json:"cashier_id"`
+	Name             string                      `json:"name"`
+	Orders           int                         `json:"orders"`
+	Revenue          float64                     `json:"revenue"`
+	PaymentBreakdown []AggregatePaymentBreakdown `json:"payment_breakdown"`
 }
 
 type OrderAggregateResponse struct {

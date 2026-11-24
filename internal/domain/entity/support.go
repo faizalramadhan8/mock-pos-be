@@ -18,10 +18,18 @@ type Member struct {
 	// Points: loyalty balance. Earn = (cash_total / 100_000) * 1000 kalau
 	// cash_total tepat kelipatan 100k. Redeem = per-item "tebus" di cart.
 	// Reset 0 setiap 1 Januari (cron).
-	Points    int            `gorm:"type:int;not null;default:0" json:"points"`
-	CreatedAt time.Time      `gorm:"default:current_timestamp()" json:"created_at,omitempty"`
-	UpdatedAt time.Time      `gorm:"default:current_timestamp()" json:"updated_at,omitempty"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
+	Points int `gorm:"type:int;not null;default:0" json:"points"`
+	// MemberClass: 'platinum' | 'gold' | 'silver'. NULL = belum dikelompokkan.
+	//
+	// Ditandai manual oleh Bu Santi lewat daftar member, bukan dihitung dari
+	// belanja (migration 000083). Dipakai sebagai target harga grosir:
+	// tier `class_platinum`/`class_gold`/`class_silver` hanya berlaku untuk
+	// member yang kelasnya PERSIS sama, tanpa urutan bertingkat. Platinum
+	// tidak otomatis kebagian tier Gold.
+	MemberClass *string        `gorm:"column:member_class;type:varchar(20);null;index" json:"member_class,omitempty"`
+	CreatedAt   time.Time      `gorm:"default:current_timestamp()" json:"created_at,omitempty"`
+	UpdatedAt   time.Time      `gorm:"default:current_timestamp()" json:"updated_at,omitempty"`
+	DeletedAt   gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
 }
 
 func (Member) TableName() string { return "members" }

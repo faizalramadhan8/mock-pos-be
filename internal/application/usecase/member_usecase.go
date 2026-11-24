@@ -91,12 +91,18 @@ func (s *MemberService) Create(req dto.CreateMemberRequest) (*dto.MemberResponse
 		trimmed := req.MemberNumber
 		memberNumber = &trimmed
 	}
+	var memberClass *string
+	if req.MemberClass != "" {
+		c := req.MemberClass
+		memberClass = &c
+	}
 	member := &entity.Member{
 		ID:           uuid.New().String(),
 		Name:         req.Name,
 		Phone:        req.Phone,
 		Address:      req.Address,
 		MemberNumber: memberNumber,
+		MemberClass:  memberClass,
 	}
 
 	if err := s.Repo.Create(member); err != nil {
@@ -129,6 +135,7 @@ func toMemberResponse(m *entity.Member) dto.MemberResponse {
 		Address:      m.Address,
 		MemberNumber: memberNumber,
 		Points:       m.Points,
+		MemberClass:  m.MemberClass,
 		CreatedAt:    m.CreatedAt.Format(time.RFC3339),
 	}
 }
@@ -152,6 +159,18 @@ func (s *MemberService) Update(id string, req dto.UpdateMemberRequest) (*dto.Mem
 	} else {
 		trimmed := req.MemberNumber
 		member.MemberNumber = &trimmed
+	}
+
+	// Pointer: nil berarti tidak dikirim (jangan diubah), string kosong
+	// berarti lepas kelasnya. Tanpa pembedaan itu, setiap penyimpanan dari
+	// form yang tidak memuat kelasnya akan diam-diam menghapus kelas member.
+	if req.MemberClass != nil {
+		if *req.MemberClass == "" {
+			member.MemberClass = nil
+		} else {
+			c := *req.MemberClass
+			member.MemberClass = &c
+		}
 	}
 
 	if err := s.Repo.Update(member); err != nil {

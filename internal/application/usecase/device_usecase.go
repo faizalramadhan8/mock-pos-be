@@ -42,11 +42,11 @@ const notifyCooldown = 60 * time.Second
 const codeTTL = 10 * time.Minute
 
 type DeviceService struct {
-	Log      *zerolog.Logger
-	Configs  *config.Config
-	DeviceR  *repository.DeviceRepository
-	AuthR    *repository.AuthRepository
-	WA       *whatsapp.Service
+	Log     *zerolog.Logger
+	Configs *config.Config
+	DeviceR *repository.DeviceRepository
+	AuthR   *repository.AuthRepository
+	WA      *whatsapp.Service
 }
 
 func NewDeviceService(ctx context.Context, db *gorm.DB) *DeviceService {

@@ -179,13 +179,13 @@ func typingDelay(textLen int) time.Duration {
 // not returned as hard failures; callers should not block on delivery.
 //
 // Workflow lengkap sesuai WAHA recommendation:
-//   1. Wait min 30s gap kalau pernah kirim ke recipient sama.
-//   2. POST /api/sendSeen     (mark unread incoming sebagai read)
-//   3. POST /api/startTyping  (mimic human composing)
-//   4. Sleep 1-4s + jitter (length-aware)
-//   5. POST /api/stopTyping
-//   6. POST /api/sendText
-//   7. Update last-sent timestamp untuk recipient
+//  1. Wait min 30s gap kalau pernah kirim ke recipient sama.
+//  2. POST /api/sendSeen     (mark unread incoming sebagai read)
+//  3. POST /api/startTyping  (mimic human composing)
+//  4. Sleep 1-4s + jitter (length-aware)
+//  5. POST /api/stopTyping
+//  6. POST /api/sendText
+//  7. Update last-sent timestamp untuk recipient
 func (s *Service) SendText(ctx context.Context, phone, text string) error {
 	if !s.enabled {
 		return nil

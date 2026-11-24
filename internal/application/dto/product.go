@@ -84,7 +84,7 @@ type ProductPriceTierResponse struct {
 type SavePriceTierRequest struct {
 	MinQty       int      `json:"min_qty" validate:"required,min=1"`
 	Price        float64  `json:"price" validate:"required,min=0"`
-	TargetType   string   `json:"target_type" validate:"required,oneof=all_customers all_members member_specific"`
+	TargetType   string   `json:"target_type" validate:"required,oneof=all_customers all_members class_platinum class_gold class_silver member_specific"`
 	MemberIDs    []string `json:"member_ids,omitempty"`
 	Note         string   `json:"note"`
 	StartsAt     *string  `json:"starts_at,omitempty"`

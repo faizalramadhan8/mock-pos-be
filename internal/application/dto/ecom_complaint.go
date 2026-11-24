@@ -13,9 +13,9 @@ type ComplaintResponse struct {
 	ID          string   `json:"id"`
 	OrderID     string   `json:"order_id"`
 	UserID      string   `json:"user_id"`
-	UserName    string   `json:"user_name,omitempty"`   // Admin view — join dari users
+	UserName    string   `json:"user_name,omitempty"` // Admin view — join dari users
 	Reason      string   `json:"reason"`
-	ReasonLabel string   `json:"reason_label"`          // Indonesian friendly label
+	ReasonLabel string   `json:"reason_label"` // Indonesian friendly label
 	Description string   `json:"description"`
 	Images      []string `json:"images"`
 	Status      string   `json:"status"`

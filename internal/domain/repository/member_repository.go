@@ -54,8 +54,17 @@ func (r *MemberRepository) Create(member *entity.Member) error {
 	return r.DB.Create(member).Error
 }
 
+// Update menyimpan perubahan data member.
+//
+// `points` DI-OMIT, sama seperti `stock` di ProductRepository. Saldo poin
+// hanya boleh bergerak lewat UpdatePointsTx (checkout, tebus, reset tahunan)
+// yang memakai nilai terkunci di dalam transaksi. Tanpa Omit, form Edit
+// Member yang terbuka sejak sebelum customer berbelanja akan menulis balik
+// saldo lama saat disimpan, dan poin yang baru didapat hilang tanpa jejak.
+//
+// Persis pola insiden Sunbay 26 Jul 2026, cuma kolomnya poin, bukan stok.
 func (r *MemberRepository) Update(member *entity.Member) error {
-	return r.DB.Save(member).Error
+	return r.DB.Omit("points", "created_at").Save(member).Error
 }
 
 func (r *MemberRepository) Delete(id string) error {

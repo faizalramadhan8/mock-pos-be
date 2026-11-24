@@ -125,6 +125,19 @@ func (r *OrderRepository) FindCompletedForAggregate(from, to, source string) ([]
 	switch source {
 	case "home":
 		q = q.Where("order_source = 'home'")
+	case "ecom":
+		q = q.Where("order_source = 'ecom'")
+	// "pos" = transaksi kasir SAJA, tanpa penjualan online Bekasi.
+	// Dipakai Keuangan POS sejak 24 Nov 2026: Arus Kas kasir harus cocok
+	// dengan laci, dan penjualan online tidak pernah lewat laci.
+	// Pesanan lama dengan order_source NULL/kosong dihitung `pos`.
+	case "pos":
+		q = q.Where("(order_source = 'pos' OR order_source IS NULL OR order_source = '')")
+	// "online" = seluruh penjualan storefront, Bekasi maupun rumah.
+	case "online":
+		q = q.Where("order_source IN ('ecom','home')")
+	// "store" = TEMPAT Bekasi (kasir + online Bekasi). Masih dipakai jalur
+	// lain; jangan tertukar dengan "pos".
 	case "store":
 		q = q.Where("(order_source IN ('pos','ecom') OR order_source IS NULL OR order_source = '')")
 	}

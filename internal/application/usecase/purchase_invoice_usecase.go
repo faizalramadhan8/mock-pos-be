@@ -428,4 +428,3 @@ func paymentStatusFromTerms(terms string) string {
 	}
 	return "unpaid"
 }
-

@@ -31,8 +31,8 @@ type ReviewSubmitRequest struct {
 
 // ReviewCanReviewResponse — check eligibility + optional existing review.
 type ReviewCanReviewResponse struct {
-	CanReview bool               `json:"can_review"`
-	MyReview  *ReviewPublicItem  `json:"my_review,omitempty"`
+	CanReview bool              `json:"can_review"`
+	MyReview  *ReviewPublicItem `json:"my_review,omitempty"`
 }
 
 // ReviewAdminItem — full review data untuk admin moderation panel. Include
@@ -42,7 +42,7 @@ type ReviewAdminItem struct {
 	ProductID   string `json:"product_id"`
 	ProductName string `json:"product_name"`
 	UserID      string `json:"user_id"`
-	UserName    string `json:"user_name"`  // real name (bukan masked)
+	UserName    string `json:"user_name"` // real name (bukan masked)
 	UserEmail   string `json:"user_email"`
 	Rating      int    `json:"rating"`
 	Comment     string `json:"comment,omitempty"`
