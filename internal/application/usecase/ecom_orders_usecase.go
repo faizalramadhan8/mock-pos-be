@@ -348,7 +348,13 @@ func (s *EcomOrdersService) RetryPayment(userID, orderID string) (*dto.CustomerO
 	// Midtrans menolak order_id yang masih dipakai transaksi aktif, jadi
 	// percobaan kedua wajib memakai id baru. Akhirannya dibuang lagi saat
 	// webhook masuk (RefPembayaranAsli), supaya pesanannya tetap ketemu.
-	retryTrxID := TrxIDPembayaran(&order) + "-r" + time.Now().Format("20060102150405")
+	//
+	// Detik Unix (10 digit), BUKAN "20060102150405" (14 digit): order_id
+	// Midtrans dibatasi 50 karakter, dan id kita UUID 36 karakter. 36 + 2 +
+	// 14 = 52 akan ditolak "order_id is too long" pada SETIAP retry, sedang
+	// 36 + 2 + 10 = 48 masih muat. Diuji langsung ke sandbox 24 Nov 2026:
+	// 50 lolos, 51 ditolak.
+	retryTrxID := TrxIDPembayaran(&order) + "-r" + strconv.FormatInt(time.Now().Unix(), 10)
 
 	snapResp, err := s.Midtrans.CreateSnapToken(midtrans.SnapRequest{
 		TransactionDetails: midtrans.TransactionDetails{
