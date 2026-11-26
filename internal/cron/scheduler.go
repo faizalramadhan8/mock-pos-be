@@ -80,15 +80,15 @@ func (s *Scheduler) Start() {
 		}
 	}()
 
-	// Member points expiry — reset semua saldo ke 0 setiap 1 Januari 00:01
-	// WIB. Audit movements 'expire-reset' di-insert per member yang punya
-	// saldo > 0 supaya kapan & berapa hangus tetap bisa ditrace.
+	// Member points expiry — reset semua saldo ke 0 tiap 1 Januari dan
+	// 1 Juli pukul 00:01 WIB. Audit movements 'expire-reset' di-insert per
+	// member yang punya saldo > 0 supaya kapan & berapa hangus bisa ditrace.
 	go func() {
 		s.Log.Info().Msg("Member points expiry scheduler started")
 		jkt := jktLocation()
 		for {
-			nowLocal := time.Now().In(jkt)
-			next := time.Date(nowLocal.Year()+1, time.January, 1, 0, 1, 0, 0, jkt)
+			next := berikutnyaResetPoin(time.Now(), jkt)
+			s.Log.Info().Time("next", next).Msg("Member points expiry: reset berikutnya")
 			time.Sleep(time.Until(next))
 			s.runMemberPointsExpiry()
 		}
@@ -256,10 +256,37 @@ func jktLocation() *time.Location {
 	return loc
 }
 
+// berikutnyaResetPoin — 1 Januari atau 1 Juli berikutnya, pukul 00:01 WIB.
+//
+// Bu Santi 26 Nov 2026: "Point member berlaku 6 bulan sekali. Dalam 6 bulan
+// poin member kembali ke 0." Periodenya Januari–Juni dan Juli–Desember;
+// tahun 2026 tetap ditutup 1 Januari 2027 seperti aturan lama ("Untuk tahun
+// ini berakhir di Desember, Januari berlaku poin baru"), jadi reset 6 bulanan
+// pertama yang benar-benar baru adalah 1 Juli 2027.
+//
+// Sebelumnya hanya 1 Januari (tahunan).
+func berikutnyaResetPoin(now time.Time, loc *time.Location) time.Time {
+	l := now.In(loc)
+	kandidat := []time.Time{
+		time.Date(l.Year(), time.January, 1, 0, 1, 0, 0, loc),
+		time.Date(l.Year(), time.July, 1, 0, 1, 0, 0, loc),
+		time.Date(l.Year()+1, time.January, 1, 0, 1, 0, 0, loc),
+	}
+	for _, k := range kandidat {
+		if k.After(l) {
+			return k
+		}
+	}
+	return kandidat[len(kandidat)-1]
+}
+
 // runMemberPointsExpiry — set semua member.points = 0 dan insert audit
 // movement 'expire-reset' per member yang punya saldo > 0 sebelum reset.
-// Per Bu Santi: poin hangus 1 Januari. Audit trail penting supaya kalau
-// member tanya "kenapa saya nol", kasir bisa tunjuk movement-nya.
+// Tiap 1 Januari dan 1 Juli (lihat berikutnyaResetPoin). Audit trail penting
+// supaya kalau member tanya "kenapa saya nol", kasir bisa tunjuk movement-nya.
+//
+// Kelas member (Platinum/Gold/Silver) TIDAK ikut direset: kelas ditandai
+// manual oleh Bu Santi dan tidak terikat ke saldo poin.
 func (s *Scheduler) runMemberPointsExpiry() {
 	members, err := s.MemberRepo.FindAllWithPositivePoints()
 	if err != nil {
@@ -280,7 +307,7 @@ func (s *Scheduler) runMemberPointsExpiry() {
 				Type:         "expire-reset",
 				Points:       -m.Points,
 				BalanceAfter: 0,
-				Note:         "Reset tahunan 1 Januari",
+				Note:         "Reset poin 6 bulanan",
 				CreatedAt:    now,
 			}).Error; err != nil {
 				return err

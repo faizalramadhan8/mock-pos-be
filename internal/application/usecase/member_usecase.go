@@ -152,13 +152,20 @@ func (s *MemberService) Update(id string, req dto.UpdateMemberRequest) (*dto.Mem
 	if req.Phone != "" {
 		member.Phone = req.Phone
 	}
-	member.Address = req.Address
-	// Same NULL-when-empty treatment as Create (unique constraint safety).
-	if req.MemberNumber == "" {
-		member.MemberNumber = nil
-	} else {
-		trimmed := req.MemberNumber
-		member.MemberNumber = &trimmed
+	// Hanya diubah kalau dikirim. Lihat catatan di UpdateMemberRequest:
+	// menerapkan tanpa syarat membuat permintaan yang cuma mengubah kelas
+	// ikut menghapus alamat dan nomor member.
+	if req.Address != nil {
+		member.Address = *req.Address
+	}
+	if req.MemberNumber != nil {
+		// NULL kalau kosong, sama seperti Create (indeks unik member_number).
+		if *req.MemberNumber == "" {
+			member.MemberNumber = nil
+		} else {
+			trimmed := *req.MemberNumber
+			member.MemberNumber = &trimmed
+		}
 	}
 
 	// Pointer: nil berarti tidak dikirim (jangan diubah), string kosong

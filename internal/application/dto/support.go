@@ -10,10 +10,17 @@ type CreateMemberRequest struct {
 }
 
 type UpdateMemberRequest struct {
-	Name         string `json:"name" validate:"omitempty,min=1"`
-	Phone        string `json:"phone" validate:"omitempty"`
-	Address      string `json:"address" validate:"omitempty"`
-	MemberNumber string `json:"member_number" validate:"omitempty,max=50"`
+	Name  string `json:"name" validate:"omitempty,min=1"`
+	Phone string `json:"phone" validate:"omitempty"`
+	// Address dan MemberNumber POINTER, alasannya sama dengan MemberClass di
+	// bawah: tidak dikirim = jangan diubah, string kosong = kosongkan.
+	//
+	// Dulu keduanya string biasa dan diterapkan tanpa syarat. Pemilih kelas
+	// di daftar member (4 Nov 2026) hanya mengirim member_class, sehingga
+	// SETIAP kali Bu Santi memilih kelas, alamat dan nomor member orang itu
+	// ikut terhapus. Ditemukan 26 Nov 2026, sehari setelah fiturnya dipakai.
+	Address      *string `json:"address" validate:"omitempty"`
+	MemberNumber *string `json:"member_number" validate:"omitempty,max=50"`
 	// MemberClass dikirim sebagai POINTER supaya tiga keadaan bisa dibedakan:
 	// tidak dikirim = jangan diubah, string kosong = lepas kelasnya, berisi
 	// nilai = pindah kelas. Tanpa pembedaan itu Bu Santi tidak bisa
