@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha512"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -23,15 +24,21 @@ import (
 
 type Client struct {
 	ServerKey string
-	IsProd    bool
-	http      *http.Client
+	// SignatureKey — kunci untuk memverifikasi notifikasi. Di dasbor Midtrans
+	// berlabel "Signature Secret Key", dan pada akun yang memilikinya nilainya
+	// BERBEDA dari server key yang dipakai untuk memanggil API. Kosong = akun
+	// lama, notifikasinya ditandatangani dengan server key.
+	SignatureKey string
+	IsProd       bool
+	http         *http.Client
 }
 
-func NewClient(serverKey string, isProd bool) *Client {
+func NewClient(serverKey, signatureKey string, isProd bool) *Client {
 	return &Client{
-		ServerKey: serverKey,
-		IsProd:    isProd,
-		http:      &http.Client{Timeout: 15 * time.Second},
+		ServerKey:    serverKey,
+		SignatureKey: signatureKey,
+		IsProd:       isProd,
+		http:         &http.Client{Timeout: 15 * time.Second},
 	}
 }
 
@@ -149,14 +156,29 @@ func (c *Client) CreateSnapToken(req SnapRequest) (*SnapResponse, error) {
 //   - Signature match
 //
 // Return false kalau live mode dan hash tidak match (potensi spoofing).
+//
+// Kunci yang dipakai Midtrans untuk menandatangani belum tentu server key.
+// Akun yang punya "Signature Secret Key" terpisah menandatangani dengannya,
+// dan memverifikasi dengan server key membuat SETIAP notifikasi ditolak 401
+// (insiden 25 Nov 2026: pembayaran sandbox lunas di Midtrans, webhook gagal
+// terus, pesanan tercatat lunas hanya karena sinkronisasi saat halaman dibuka).
+// Jadi dicoba keduanya; dua-duanya rahasia, menerima salah satu tidak
+// melemahkan apa pun.
 func (c *Client) VerifySignature(orderID, statusCode, grossAmount, signature string) bool {
 	if !c.IsConfigured() {
 		return true // stub mode — bypass, tidak ada real signature dari sandbox
 	}
-	raw := orderID + statusCode + grossAmount + c.ServerKey
-	sum := sha512.Sum512([]byte(raw))
-	expected := hex.EncodeToString(sum[:])
-	return expected == signature
+	for _, k := range []string{c.SignatureKey, c.ServerKey} {
+		if k == "" {
+			continue
+		}
+		sum := sha512.Sum512([]byte(orderID + statusCode + grossAmount + k))
+		expected := hex.EncodeToString(sum[:])
+		if subtle.ConstantTimeCompare([]byte(expected), []byte(signature)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // Notification — payload dari webhook. Handler subset — Midtrans kirim banyak

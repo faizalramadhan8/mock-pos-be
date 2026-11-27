@@ -61,6 +61,11 @@ type Config struct {
 	MidtransServerKey string `koanf:"MIDTRANS_SERVER_KEY"`
 	MidtransClientKey string `koanf:"MIDTRANS_CLIENT_KEY"`
 	MidtransIsProd    bool   `koanf:"MIDTRANS_IS_PROD"`
+	// MidtransSignatureKey — "Signature Secret Key" di dasbor Midtrans, untuk
+	// memverifikasi notifikasi. Pada akun yang memilikinya, nilainya berbeda
+	// dari server key dan TANPA awalan "SB-" bahkan di sandbox, jadi jangan
+	// dikira key produksi. Kosong = notifikasi diverifikasi dengan server key.
+	MidtransSignatureKey string `koanf:"MIDTRANS_SIGNATURE_KEY"`
 
 	BiteshipAPIKey     string `koanf:"BITESHIP_API_KEY"`
 	BiteshipOriginArea string `koanf:"BITESHIP_ORIGIN_AREA_ID"` // area ID toko Bu Santi

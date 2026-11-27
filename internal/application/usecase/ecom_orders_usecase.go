@@ -35,7 +35,7 @@ func NewEcomOrdersService(ctx context.Context, db *gorm.DB) *EcomOrdersService {
 		DB:       db,
 		Log:      logger,
 		Cfg:      cfg,
-		Midtrans: midtrans.NewClient(cfg.MidtransServerKey, cfg.MidtransIsProd),
+		Midtrans: midtrans.NewClient(cfg.MidtransServerKey, cfg.MidtransSignatureKey, cfg.MidtransIsProd),
 		Admin:    NewEcomAdminOrdersService(ctx, db),
 	}
 }

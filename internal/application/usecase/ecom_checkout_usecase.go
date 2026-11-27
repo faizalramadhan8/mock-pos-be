@@ -36,7 +36,7 @@ func NewEcomCheckoutService(ctx context.Context, db *gorm.DB) *EcomCheckoutServi
 	return &EcomCheckoutService{
 		DB:       db,
 		Log:      logger,
-		Midtrans: midtrans.NewClient(cfg.MidtransServerKey, cfg.MidtransIsProd),
+		Midtrans: midtrans.NewClient(cfg.MidtransServerKey, cfg.MidtransSignatureKey, cfg.MidtransIsProd),
 		Email:    email.NewClient(cfg.BrevoAPIKey, cfg.BrevoSenderEmail, cfg.BrevoSenderName),
 		Voucher:  NewEcomVoucherService(ctx, db),
 		AppURL:   cfg.AppURL,
