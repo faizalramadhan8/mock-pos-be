@@ -91,7 +91,26 @@ func (ctrl *EcomPublicController) PublicSettings(c *fiber.Ctx) error {
 		}
 	}
 
+	// Alamat + HP toko untuk halaman toko (/shop/toko/...). Dulu tidak
+	// pernah dikirim, jadi halaman itu selalu menulis "Alamat toko belum
+	// dicantumkan" walau Bu Santi sudah mengisinya (6 Des 2026). Cabang
+	// berjenis 'online' (toko rumah) tetap tidak menampilkan alamat — aturan
+	// yang sama dengan BranchService.Public.
+	alamat, telepon := "", ""
+	var jenis string
+	ctrl.DB.Raw("SELECT type FROM branches WHERE legacy_location = ? AND is_active = 1 LIMIT 1", usecase.TempatSah(tokoLoc)).Scan(&jenis)
+	if jenis != "" && jenis != "online" {
+		if s.StorePickupAddress != nil {
+			alamat = *s.StorePickupAddress
+		}
+		if s.StorePickupPhone != nil {
+			telepon = *s.StorePickupPhone
+		}
+	}
+
 	body := fiber.Map{
+		"store_pickup_address":       alamat,
+		"store_pickup_phone":         telepon,
 		"min_order_amount":           s.MinOrderAmount,
 		"wa_contact_number":          s.WAContactNumber,
 		"wa_pretext":                 s.WAPretext,

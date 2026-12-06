@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -153,20 +154,42 @@ func (s *EcomPublicService) ListProductsFiltered(categoryID, search, sort, curso
 		orderClause = "created_at DESC"
 	}
 
-	// Cursor pagination hanya work untuk default sort (created_at DESC).
-	// Untuk sort lain, pakai offset-less pagination via id > cursor. MVP: skip.
-	if cursor != "" && sort == "" {
-		if t, err := time.Parse(time.RFC3339, cursor); err == nil {
+	// Penanda halaman = POSISI (offset), untuk SEMUA urutan (6 Des 2026).
+	// Dulu penandanya created_at dibulatkan ke detik dan hanya untuk urutan
+	// Terbaru: urutan harga/nama tidak pernah punya halaman berikutnya
+	// (sisa produk diam-diam tidak tampil), dan produk yang dibuat pada
+	// detik yang sama dengan produk terakhir di satu halaman terlewat —
+	// terjadi persis saat 24 produk diimpor dalam hitungan detik. Offset +
+	// pengurut cadangan `id` stabil untuk semua urutan; katalognya kecil.
+	offset := 0
+	if cursor != "" {
+		if n, err := strconv.Atoi(cursor); err == nil && n > 0 {
+			offset = n
+		} else if t, err := time.Parse(time.RFC3339, cursor); err == nil && sort == "" {
+			// Bundel FE lama yang masih mengirim penanda waktu.
 			q = q.Where("created_at < ?", t)
 		}
 	}
 
+	var total int64
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		s.Log.Warn().Err(err).Msg("Gagal menghitung total produk")
+	}
+
+	// limit+1: tahu ada halaman berikutnya tanpa salah menebak saat jumlah
+	// produk pas kelipatan limit.
 	if err := q.Preload("EcomCategory").Preload("Category").
-		Order(orderClause).
-		Limit(limit).
+		Order(orderClause + ", id ASC").
+		Offset(offset).
+		Limit(limit + 1).
 		Find(&products).Error; err != nil {
 		s.Log.Error().Err(err).Msg("Failed to list ecom products")
 		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to fetch products"}
+	}
+
+	ada := limit > 0 && len(products) > limit
+	if ada {
+		products = products[:limit]
 	}
 
 	items := make([]dto.EcomProductListItem, 0, len(products))
@@ -177,13 +200,14 @@ func (s *EcomPublicService) ListProductsFiltered(categoryID, search, sort, curso
 	}
 
 	nextCursor := ""
-	if len(products) == limit && limit > 0 && sort == "" {
-		nextCursor = products[len(products)-1].CreatedAt.Format(time.RFC3339)
+	if ada {
+		nextCursor = strconv.Itoa(offset + limit)
 	}
 
 	return &dto.EcomProductListResponse{
 		Items:      items,
 		NextCursor: nextCursor,
+		Total:      total,
 	}, nil
 }
 
