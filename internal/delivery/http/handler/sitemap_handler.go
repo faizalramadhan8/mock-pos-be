@@ -6,19 +6,26 @@ import (
 	"strings"
 	"time"
 
-	"github.com/faizalramadhan/pos-be/internal/application/usecase"
-	"github.com/faizalramadhan/pos-be/internal/domain/entity"
 	"github.com/faizalramadhan/pos-be/internal/domain/enum"
 	"github.com/gofiber/fiber/v2"
 	"github.com/rs/zerolog"
 	"gorm.io/gorm"
 )
 
-// SitemapController — serve /sitemap.xml dinamis dari DB.
-// Include: home + kategori list + semua produk yang tayang di storefront.
-// Google recrawl ~1-2 minggu; kalau produk baru, biasanya baru muncul di
-// SERP ~1 minggu. Cache 1 jam via header supaya BE tidak thrash setiap
-// bot request.
+// SitemapController — /sitemap.xml (juga /shop/sitemap.xml lewat nginx).
+//
+// Isinya HANYA halaman yang bisa dibuka tanpa login (6 Des 2026): landing
+// page dan empat halaman informasi. Toko online wajib login sejak 21 Jul 2026
+// (ShopLayout), dan di domain utama halaman katalog/produk dialihkan FE ke
+// landing. Sitemap lama mendaftarkan 38 URL produk + kategori
+// tbksanti.id/shop/..., yang bagi Google semuanya berujung di landing page
+// atau halaman login: membuang jatah crawl dan bisa dibaca sebagai konten
+// duplikat.
+//
+// Kalau katalog suatu saat dibuka tanpa login, produk + kategori didaftarkan
+// lagi dengan alamat CABANGNYA (https://bekasi.tbksanti.id/shop/produk/<id>),
+// bukan domain utama, dan canonical di bakeshop-ecom/src/lib/seo.ts ikut
+// diubah. Syarat tayangnya tetap usecase.SQLTayangOnline.
 type SitemapController struct {
 	Log *zerolog.Logger
 	DB  *gorm.DB
@@ -38,27 +45,9 @@ func (ctrl *SitemapController) Sitemap(c *fiber.Ctx) error {
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
 
-	// Static high-priority URLs.
-	addURL(&b, base+"/shop/", "daily", "1.0", time.Now())
-	addURL(&b, base+"/shop/kategori", "weekly", "0.8", time.Now())
-
-	// Kategori.
-	var cats []entity.EcomCategory
-	ctrl.DB.Where("deleted_at IS NULL AND is_active = 1").Find(&cats)
-	for _, c := range cats {
-		addURL(&b, base+"/shop/kategori/"+c.ID, "weekly", "0.7", c.UpdatedAt)
-	}
-
-	// Produk yang tayang di storefront (aktif + stock > 0 + ecom_is_available).
-	var products []entity.Product
-	ctrl.DB.Select("id, updated_at").
-		// Lintas toko, tapi hanya toko yang SEDANG TAYANG — kalau tidak,
-		// mesin pencari mengindeks halaman produk yang dijawab 404.
-		Where("deleted_at IS NULL AND stock > 0 AND location IN ? AND "+usecase.SQLTayangOnline(""),
-			usecase.TempatTayang(ctrl.DB)).
-		Find(&products)
-	for _, p := range products {
-		addURL(&b, base+"/shop/produk/"+p.ID, "weekly", "0.6", p.UpdatedAt)
+	addURL(&b, base+"/", "weekly", "1.0", time.Time{})
+	for _, p := range []string{"/shop/tentang", "/shop/faq", "/shop/syarat-ketentuan", "/shop/kebijakan-privasi"} {
+		addURL(&b, base+p, "monthly", "0.3", time.Time{})
 	}
 
 	b.WriteString(`</urlset>` + "\n")
