@@ -319,7 +319,7 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 		orderItems := make([]entity.OrderItem, 0, len(grupLines))
 		for _, ln := range grupLines {
 			p := ln.Product
-			if !p.EcomIsAvailable {
+			if !BolehDijualOnline(p) {
 				tx.Rollback()
 				return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: fmt.Sprintf("Produk %s tidak tersedia", p.NameID)}
 			}

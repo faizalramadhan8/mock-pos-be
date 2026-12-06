@@ -32,10 +32,13 @@ func NewEcomAdminService(ctx context.Context, db *gorm.DB) *EcomAdminService {
 func (s *EcomAdminService) ListProducts(search, cursor string, limit int) ([]dto.EcomAdminProductResponse, string, *dto.ApiError) {
 	var products []entity.Product
 
-	// Katalog panel rumah = produk rumah saja. Produk Bekasi dikelola di POS
-	// dan tidak boleh terlihat di sini — masing-masing tempat punya
-	// katalognya sendiri dan tidak tahu katalog yang lain.
-	q := s.DB.Model(&entity.Product{}).Where("location = 'store' AND deleted_at IS NULL")
+	// Panel toko online = produk khusus online saja (6 Des 2026, keputusan
+	// Fai: toko online hanya menjual produk khusus online, katalog + stok
+	// terpisah dari kasir). Produk kasir tidak tampil dan tidak bisa diubah
+	// dari sini — semua query di berkas ini memakai online_only = 1, jadi
+	// publish massal, sinkron harga, dan ubah tampilan online juga tidak
+	// bisa menyentuh produk kasir lewat id yang diketahui.
+	q := s.DB.Model(&entity.Product{}).Where("location = 'store' AND online_only = 1 AND deleted_at IS NULL")
 
 	if search != "" {
 		like := "%" + search + "%"
@@ -69,7 +72,7 @@ func (s *EcomAdminService) ListProducts(search, cursor string, limit int) ([]dto
 // GetProduct — detail single untuk admin edit page.
 func (s *EcomAdminService) GetProduct(id string) (*dto.EcomAdminProductResponse, *dto.ApiError) {
 	var product entity.Product
-	if err := s.DB.Preload("EcomCategory").Where("id = ? AND location = 'store' AND deleted_at IS NULL", id).First(&product).Error; err != nil {
+	if err := s.DB.Preload("EcomCategory").Where("id = ? AND location = 'store' AND online_only = 1 AND deleted_at IS NULL", id).First(&product).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Product not found"}
 	}
 	resp := toEcomAdminProductResponse(&product)
@@ -91,7 +94,7 @@ func (s *EcomAdminService) BulkSetAvailable(ids []string, available bool) (*Bulk
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Pilih minimal 1 produk"}
 	}
 	res := s.DB.Model(&entity.Product{}).
-		Where("id IN ? AND location = 'store' AND deleted_at IS NULL", ids).
+		Where("id IN ? AND location = 'store' AND online_only = 1 AND deleted_at IS NULL", ids).
 		Update("ecom_is_available", available)
 	if res.Error != nil {
 		s.Log.Error().Err(res.Error).Msg("Bulk set availability failed")
@@ -110,7 +113,7 @@ func (s *EcomAdminService) BulkSyncPrice(ids []string) (*BulkUpdateResult, *dto.
 	// UPDATE dengan expression SET ecom_price = selling_price (per-row).
 	// Skip WHERE selling_price > 0 supaya tidak overwrite dengan 0.
 	res := s.DB.Exec(
-		"UPDATE products SET ecom_price = selling_price WHERE id IN ? AND location = 'store' AND deleted_at IS NULL AND selling_price > 0",
+		"UPDATE products SET ecom_price = selling_price WHERE id IN ? AND location = 'store' AND online_only = 1 AND deleted_at IS NULL AND selling_price > 0",
 		ids,
 	)
 	if res.Error != nil {
@@ -127,7 +130,7 @@ func (s *EcomAdminService) BulkResetPrice(ids []string) (*BulkUpdateResult, *dto
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Pilih minimal 1 produk"}
 	}
 	res := s.DB.Model(&entity.Product{}).
-		Where("id IN ? AND location = 'store' AND deleted_at IS NULL", ids).
+		Where("id IN ? AND location = 'store' AND online_only = 1 AND deleted_at IS NULL", ids).
 		Update("ecom_price", nil)
 	if res.Error != nil {
 		s.Log.Error().Err(res.Error).Msg("Bulk reset price failed")
@@ -141,7 +144,7 @@ func (s *EcomAdminService) BulkResetPrice(ids []string) (*BulkUpdateResult, *dto
 // zero-value overwrite (Updates dengan struct skip zero values by default).
 func (s *EcomAdminService) UpdateEcomFields(id string, req dto.EcomFieldsUpdateRequest, changedBy string) (*dto.EcomAdminProductResponse, *dto.ApiError) {
 	var product entity.Product
-	if err := s.DB.Where("id = ? AND location = 'store' AND deleted_at IS NULL", id).First(&product).Error; err != nil {
+	if err := s.DB.Where("id = ? AND location = 'store' AND online_only = 1 AND deleted_at IS NULL", id).First(&product).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Product not found"}
 	}
 

@@ -52,7 +52,7 @@ func (s *EcomCategoryService) List(activeOnly bool) ([]dto.EcomCategoryResponse,
 		// Lintas toko: kategori adalah etalase storefront, yang sekarang
 		// diisi dua toko. Menghitung satu tempat saja membuat angkanya lebih
 		// kecil daripada jumlah barang yang benar-benar tampil.
-		countQ = countQ.Where("is_active = 1 AND ecom_is_available = 1 AND stock > 0")
+		countQ = countQ.Where("stock > 0 AND " + SQLTayangOnline(""))
 	}
 	countQ.Group("ecom_category_id").Scan(&counts)
 	countMap := map[string]int{}

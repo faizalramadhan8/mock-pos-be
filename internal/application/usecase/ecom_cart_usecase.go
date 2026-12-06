@@ -58,7 +58,7 @@ func (s *EcomCartService) AddItem(userID string, req dto.CartAddRequest) (*dto.C
 	if err := s.DB.Where("id = ? AND deleted_at IS NULL", req.ProductID).First(&product).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Produk tidak ditemukan"}
 	}
-	if !product.EcomIsAvailable || !s.diToko(product.Location) {
+	if !BolehDijualOnline(&product) || !s.diToko(product.Location) {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Produk tidak tersedia di toko online"}
 	}
 	// Penjaga di TITIK MASUK keranjang. Tanpa ini, siapa pun yang tahu id
@@ -169,7 +169,7 @@ func (s *EcomCartService) buildResponse(items []entity.EcomCartItem) *dto.CartRe
 
 		unavailable := false
 		unavailableReason := ""
-		if !p.EcomIsAvailable {
+		if !BolehDijualOnline(p) {
 			unavailable = true
 			unavailableReason = "Produk sudah tidak tersedia online"
 		} else if p.Stock == 0 {

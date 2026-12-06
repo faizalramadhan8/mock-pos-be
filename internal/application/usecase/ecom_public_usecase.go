@@ -60,8 +60,7 @@ func (s *EcomPublicService) ListCategories(location string) ([]dto.EcomCategoryR
 			COALESCE((SELECT COUNT(*) FROM products p
 				WHERE p.ecom_category_id = c.id
 					AND p.deleted_at IS NULL
-					AND p.is_active = 1
-					AND p.ecom_is_available = 1
+					AND `+SQLTayangOnline("p")+`
 					AND p.stock > 0`+locFilter+`), 0) AS product_count`, locArgs...).
 		Where("c.deleted_at IS NULL AND c.is_active = 1").
 		Having("product_count > 0").
@@ -108,7 +107,7 @@ func (s *EcomPublicService) ListProductsFiltered(categoryID, search, sort, curso
 	var products []entity.Product
 
 	q := s.DB.Model(&entity.Product{}).
-		Where("deleted_at IS NULL AND is_active = 1 AND ecom_is_available = 1 AND stock > 0")
+		Where("deleted_at IS NULL AND stock > 0 AND " + SQLTayangOnline(""))
 
 	// Tanpa `location` = semua toko yang SEDANG TAYANG. Penyaring
 	// `location = 'home'` yang dulu dipasang mati di sini adalah yang membuat
@@ -195,7 +194,7 @@ func (s *EcomPublicService) ListProductsFiltered(categoryID, search, sort, curso
 func (s *EcomPublicService) GetProduct(id string) (*dto.EcomProductDetail, *dto.ApiError) {
 	var product entity.Product
 	err := s.DB.Preload("EcomCategory").Preload("Category").
-		Where("id = ? AND deleted_at IS NULL AND is_active = 1 AND ecom_is_available = 1", id).
+		Where("id = ? AND deleted_at IS NULL AND "+SQLTayangOnline(""), id).
 		First(&product).Error
 	if err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Produk tidak tersedia"}
@@ -268,7 +267,7 @@ func (s *EcomPublicService) GetRelated(productID string, limit int) ([]dto.EcomP
 		// Sengaja dibatasi ke toko yang SAMA: barang "sejenis" dari toko lain
 		// berarti paket kedua dengan ongkir sendiri — itu bukan rekomendasi
 		// yang menolong, itu menambah biaya tanpa diminta.
-		Where("id <> ? AND location = ? AND deleted_at IS NULL AND is_active = 1 AND ecom_is_available = 1 AND stock > 0", productID, TempatSah(current.Location))
+		Where("id <> ? AND location = ? AND deleted_at IS NULL AND stock > 0 AND "+SQLTayangOnline(""), productID, TempatSah(current.Location))
 	// Prefer ecom_category kalau ada, fallback ke category POS.
 	if current.EcomCategoryID != nil && *current.EcomCategoryID != "" {
 		q = q.Where("ecom_category_id = ?", *current.EcomCategoryID)

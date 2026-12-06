@@ -50,7 +50,10 @@ func (s *EcomRestockAlertService) Subscribe(userID, productID string) *dto.ApiEr
 	// terkonfirmasi ke pihak yang seharusnya tidak melihat katalog itu.
 	// Tanpa penyaring tempat: customer boleh minta dikabari untuk barang
 	// toko mana pun yang tayang di storefront.
-	s.DB.Model(&entity.Product{}).Where("id = ? AND deleted_at IS NULL", productID).Count(&count)
+	// Hanya produk yang memang dijual online (SQLTayangOnline, 6 Des 2026):
+	// produk kasir tidak pernah tampil online, jadi notifikasinya tidak akan
+	// pernah berarti apa-apa.
+	s.DB.Model(&entity.Product{}).Where("id = ? AND deleted_at IS NULL AND "+SQLTayangOnline(""), productID).Count(&count)
 	if count == 0 {
 		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Produk tidak ditemukan"}
 	}
@@ -106,6 +109,12 @@ func (s *EcomRestockAlertService) TriggerRestockNotif(productID string) {
 	// Fetch produk untuk info.
 	var product entity.Product
 	if err := s.DB.Where("id = ?", productID).First(&product).Error; err != nil {
+		return
+	}
+	// Produk yang tidak dijual online (mis. produk kasir yang dulu sempat
+	// tayang) tidak boleh memicu email "sudah tersedia": customer akan
+	// membuka produk yang tidak bisa dibeli.
+	if !BolehDijualOnline(&product) {
 		return
 	}
 	// Skip kalau stok masih 0 (mungkin dispatch dipanggil salah).
