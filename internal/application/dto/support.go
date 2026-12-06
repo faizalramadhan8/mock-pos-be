@@ -134,9 +134,12 @@ type UpdateSettingsRequest struct {
 	StoreAddress string  `json:"store_address"`
 	StorePhone   string  `json:"store_phone"`
 	BrandColor   *string `json:"brand_color,omitempty" validate:"omitempty,oneof=biru hijau ungu jingga"`
-	PPNRate      float64 `json:"ppn_rate"`
-	LabelWidth   int     `json:"label_width"`
-	LabelHeight  int     `json:"label_height"`
+	// Pointer: tidak dikirim = jangan diubah. Dulu float64 biasa, jadi
+	// permintaan yang tidak membawa PPN (admin cabang yang hanya mengubah
+	// nama/alamat toko) terbaca sebagai PPN 0 dan menimpanya.
+	PPNRate     *float64 `json:"ppn_rate"`
+	LabelWidth  int      `json:"label_width"`
+	LabelHeight int      `json:"label_height"`
 }
 
 type AddBankAccountRequest struct {
@@ -166,6 +169,10 @@ type BankAccountResponse struct {
 	BankName      string `json:"bank_name"`
 	AccountNumber string `json:"account_number"`
 	AccountHolder string `json:"account_holder"`
+	// Cabang pemilik rekening (Tahap 2b). Superadmin melihat rekening semua
+	// cabang, jadi tiap baris perlu menyebut miliknya siapa.
+	BranchID   string `json:"branch_id,omitempty"`
+	BranchName string `json:"branch_name,omitempty"`
 }
 
 type DashboardResponse struct {

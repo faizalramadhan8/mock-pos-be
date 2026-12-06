@@ -42,88 +42,102 @@ func NewEcomAdminCatalogService(ctx context.Context, db *gorm.DB) *EcomAdminCata
 	}
 }
 
-// pastikanMilikRumah — penjaga kepemilikan.
-//
-// Panel rumah hanya boleh menyentuh produknya sendiri. Tanpa ini, siapa pun
-// yang tahu id produk Bekasi bisa mengubah atau menghapusnya lewat panel
-// rumah — dan perubahannya akan muncul di kasir tanpa jejak di POS.
-func (s *EcomAdminCatalogService) pastikanMilikRumah(id string) *dto.ApiError {
+// produk / stok — service POS cabang pemilik toko online (Bekasi), yang
+// JUGA melihat produk khusus online (DenganOnline). Lewat DiCabang supaya
+// kategori/supplier dan SKU tetap diperiksa per cabang.
+func (s *EcomAdminCatalogService) produk() *ProductService {
+	return s.Product.DiCabang(cabangUntukTempatLama(s.DB, TempatPanel)).DenganOnline()
+}
+
+func (s *EcomAdminCatalogService) stok() *InventoryService {
+	return s.Inventory.DiCabang(cabangUntukTempatLama(s.DB, TempatPanel)).DenganOnline()
+}
+
+// pastikanKhususOnline — panel toko online hanya boleh mengubah KATALOG
+// (nama, harga, stok, harga grosir, hapus) produk khusus online, yaitu
+// produk yang memang tidak ada di kasir (6 Des 2026, migration 000092).
+// Produk kasir Bekasi diatur di kasir: kalau panel boleh mengubahnya, admin
+// toko online bisa mengubah harga & stok kasir, dan tier yang disimpan dari
+// panel dipaksa "semua customer" sehingga merusak tier member. Tampilan
+// online produk kasir (tayang, harga online, foto) tetap lewat
+// PATCH /ecom-fields.
+func (s *EcomAdminCatalogService) pastikanKhususOnline(id string) *dto.ApiError {
 	var p entity.Product
-	if err := s.DB.Select("id", "location").
-		Where("id = ? AND deleted_at IS NULL", id).First(&p).Error; err != nil {
+	if err := s.DB.Select("id", "location", "online_only").
+		Where("id = ? AND deleted_at IS NULL", id).First(&p).Error; err != nil || p.Location != TempatPanel {
 		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Produk tidak ditemukan"}
 	}
-	if p.Location != "home" {
-		// Pesannya sengaja tidak membocorkan bahwa produknya ada di Bekasi —
-		// dari sudut pandang panel rumah, produk itu memang tidak ada.
-		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Produk tidak ditemukan"}
+	if !p.OnlineOnly {
+		return diKasir()
 	}
 	return nil
 }
 
-// KategoriRumahID — kategori POS penampung untuk produk toko rumah.
+func diKasir() *dto.ApiError {
+	return &dto.ApiError{StatusCode: fiber.ErrBadRequest,
+		Message: "Produk ini dari kasir: nama, harga, stok, dan harga grosirnya diatur di kasir (menu Stok)"}
+}
+
+// KategoriRumahID — kategori POS penampung untuk produk khusus online.
 //
 // `products.category_id` NOT NULL dengan FK ke `categories`, jadi tiap
-// produk wajib punya kategori POS. Tapi untuk produk rumah kategori POS itu
-// tidak bermakna: produknya tidak pernah muncul di POS, dan daftar kategori
-// POS di toko Bu Santi justru berisi nama-nama pemasok (Adyaceda, Howki,
-// Indogrosir) — menyuruhnya memilih dari situ hanya menghasilkan data asal.
-//
-// Jadi backend mengisinya sendiri dengan satu kategori penampung, dan
-// formnya menanyakan kategori ETALASE (`ecom_category_id`) — yang memang
-// menentukan produk muncul di kelompok mana di storefront.
-//
-// Dibuat sekali saat produk rumah pertama dibuat, lalu dipakai ulang.
+// produk wajib punya kategori POS, padahal produk khusus online tidak pernah
+// tampil di kasir. Backend mengisinya sendiri dengan satu kategori
+// penampung, dan formnya menanyakan kategori ETALASE (`ecom_category_id`)
+// yang menentukan kelompoknya di toko online. Dibuat sekali, dipakai ulang.
 func (s *EcomAdminCatalogService) KategoriRumahID() (string, *dto.ApiError) {
-	const nama = "Toko Rumah"
+	const nama = "Khusus Online"
+	cabang := cabangUntukTempatLama(s.DB, TempatPanel)
+	if cabang == "" {
+		return "", &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Cabang toko online belum ada"}
+	}
 	var c entity.Category
-	err := s.DB.Where("name = ?", nama).First(&c).Error
+	err := s.DB.Where("name = ? AND branch_id = ?", nama, cabang).First(&c).Error
 	if err == nil {
 		return c.ID, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal menyiapkan kategori produk rumah"}
+		return "", &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal menyiapkan kategori produk khusus online"}
 	}
-	c = entity.Category{ID: uuid.New().String(), Name: nama, NameID: nama}
+	c = entity.Category{ID: uuid.New().String(), Name: nama, NameID: nama, BranchID: cabang}
 	if err := s.DB.Create(&c).Error; err != nil {
-		return "", &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal membuat kategori produk rumah"}
+		return "", &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal membuat kategori produk khusus online"}
 	}
 	return c.ID, nil
 }
 
-// Create — produk baru milik toko rumah.
+// Create — produk baru di panel = produk KHUSUS ONLINE milik cabang toko
+// online. Dipaksa, bukan dibaca dari request.
 func (s *EcomAdminCatalogService) Create(req dto.CreateProductRequest, userID string) (*dto.ProductResponse, *dto.ApiError) {
-	// Dipaksa, bukan dibaca dari request. Panel rumah tidak boleh bisa
-	// menitipkan produk ke katalog Bekasi.
-	req.Location = "home"
-	return s.Product.Create(req, userID)
+	req.OnlineOnly = true
+	return s.produk().Create(req, userID)
 }
 
 // Update — ubah produk rumah. `location` tidak ikut berubah: memindahkan
 // produk antar katalog sama dengan memindahkan stok antar tempat tanpa
 // jejak, dan itu harus lewat opname di masing-masing tempat.
 func (s *EcomAdminCatalogService) Update(id string, req dto.UpdateProductRequest, userID string) (*dto.ProductResponse, *dto.ApiError) {
-	if fail := s.pastikanMilikRumah(id); fail != nil {
+	if fail := s.pastikanKhususOnline(id); fail != nil {
 		return nil, fail
 	}
-	return s.Product.Update(id, req, userID)
+	return s.produk().Update(id, req, userID)
 }
 
 func (s *EcomAdminCatalogService) Delete(id string) *dto.ApiError {
-	if fail := s.pastikanMilikRumah(id); fail != nil {
+	if fail := s.pastikanKhususOnline(id); fail != nil {
 		return fail
 	}
-	return s.Product.Delete(id)
+	return s.produk().Delete(id)
 }
 
 // AdjustStock — satu-satunya jalur ubah stok rumah, sama seperti di POS:
 // wajib alasan, set absolut, menulis `stock_movements`. Tempatnya diambil
 // dari produknya sendiri, jadi tidak ada pilihan yang bisa salah.
 func (s *EcomAdminCatalogService) AdjustStock(id string, req dto.StockAdjustmentRequest, userID string) (*dto.StockMovementResponse, *dto.ApiError) {
-	if fail := s.pastikanMilikRumah(id); fail != nil {
+	if fail := s.pastikanKhususOnline(id); fail != nil {
 		return nil, fail
 	}
-	return s.Inventory.AdjustStock(id, req, userID)
+	return s.stok().AdjustStock(id, req, userID)
 }
 
 // ─── Harga grosir (tier) produk rumah ─────────────────────────────────────
@@ -147,17 +161,17 @@ func (s *EcomAdminCatalogService) AdjustStock(id string, req dto.StockAdjustment
 func (s *EcomAdminCatalogService) tierMilikRumah(tierID string) *dto.ApiError {
 	var t entity.ProductPriceTier
 	if err := s.DB.Select("id", "product_id").
-		Where("id = ? AND deleted_at IS NULL", tierID).First(&t).Error; err != nil {
+		Where("id = ?", tierID).First(&t).Error; err != nil {
 		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Tier tidak ditemukan"}
 	}
-	return s.pastikanMilikRumah(t.ProductID)
+	return s.pastikanKhususOnline(t.ProductID)
 }
 
 func (s *EcomAdminCatalogService) ListTiers(productID string) ([]dto.ProductPriceTierResponse, *dto.ApiError) {
-	if fail := s.pastikanMilikRumah(productID); fail != nil {
+	if fail := s.pastikanKhususOnline(productID); fail != nil {
 		return nil, fail
 	}
-	return s.Product.ListPriceTiers(productID)
+	return s.produk().ListPriceTiers(productID)
 }
 
 // paksaTargetSemuaCustomer — toko rumah tidak punya konsep member POS.
@@ -175,22 +189,30 @@ func paksaTargetSemuaCustomer(req dto.SavePriceTierRequest) dto.SavePriceTierReq
 }
 
 func (s *EcomAdminCatalogService) CreateTier(productID string, req dto.SavePriceTierRequest, by *string) (*dto.ProductPriceTierResponse, *dto.ApiError) {
-	if fail := s.pastikanMilikRumah(productID); fail != nil {
+	if fail := s.pastikanKhususOnline(productID); fail != nil {
 		return nil, fail
 	}
-	return s.Product.CreatePriceTier(productID, paksaTargetSemuaCustomer(req), by)
+	return s.produk().CreatePriceTier(productID, paksaTargetSemuaCustomer(req), by)
 }
 
 func (s *EcomAdminCatalogService) UpdateTier(tierID string, req dto.SavePriceTierRequest, by *string) (*dto.ProductPriceTierResponse, *dto.ApiError) {
 	if fail := s.tierMilikRumah(tierID); fail != nil {
 		return nil, fail
 	}
-	return s.Product.UpdatePriceTier(tierID, paksaTargetSemuaCustomer(req), by)
+	return s.produk().UpdatePriceTier(tierID, paksaTargetSemuaCustomer(req), by)
 }
 
 func (s *EcomAdminCatalogService) DeleteTier(tierID string, by *string) *dto.ApiError {
 	if fail := s.tierMilikRumah(tierID); fail != nil {
 		return fail
 	}
-	return s.Product.DeletePriceTier(tierID, by)
+	return s.produk().DeletePriceTier(tierID, by)
+}
+
+// PergerakanStok — riwayat stok produk khusus online untuk panel toko
+// online. Produk kasir punya riwayatnya di kasir (Stok → Pergerakan Stok).
+func (s *EcomAdminCatalogService) PergerakanStok(jenis string, page, limit int) ([]dto.StockMovementResponse, int64, *dto.ApiError) {
+	inv := *s.Inventory
+	inv.MoveRepo = s.Inventory.MoveRepo.HanyaOnline()
+	return inv.GetAllMovements(jenis, TempatPanel, page, limit)
 }

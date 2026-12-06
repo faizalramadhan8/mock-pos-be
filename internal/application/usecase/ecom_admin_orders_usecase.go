@@ -42,6 +42,42 @@ type EcomAdminOrdersService struct {
 	Email    *email.Client
 	Push     *PushService
 	Cfg      *config.Config
+	// Activity — jejak siapa mengubah status pesanan (panel maupun kasir).
+	Activity *EcomAdminActivityService
+	// Cabang — kalau terisi, hanya pesanan cabang ini yang terlihat dan bisa
+	// diubah. Diisi lewat DiCabang untuk tab Pesanan Online di kasir; panel
+	// /shop/admin memakai service tanpa cabang (semua pesanan online).
+	Cabang string
+}
+
+// DiCabang — salinan service yang hanya melihat pesanan satu cabang.
+// Id kosong = gagal tertutup: tidak ada pesanan yang terlihat, bukan semua.
+func (s *EcomAdminOrdersService) DiCabang(branchID string) *EcomAdminOrdersService {
+	c := *s
+	c.Cabang = branchID
+	if branchID == "" {
+		c.Cabang = "-"
+	}
+	return &c
+}
+
+// cakupan — tambahkan penyaring cabang ke query pesanan kalau service ini
+// dibatasi satu cabang.
+func (s *EcomAdminOrdersService) cakupan(q *gorm.DB) *gorm.DB {
+	if s.Cabang == "" {
+		return q
+	}
+	return q.Where("orders.branch_id = ?", s.Cabang)
+}
+
+// catat — jejak aktivitas, best-effort (Record sendiri tidak pernah gagal
+// keras). Dipanggil untuk setiap perubahan status supaya pesanan yang
+// dikonfirmasi kasir bisa ditelusuri dari Aktivitas panel toko online.
+func (s *EcomAdminOrdersService) catat(userID, aksi, orderID, keterangan string, meta interface{}) {
+	if s.Activity == nil || userID == "" {
+		return
+	}
+	s.Activity.Record(userID, aksi, "order:"+orderID, keterangan, meta)
 }
 
 func NewEcomAdminOrdersService(ctx context.Context, db *gorm.DB) *EcomAdminOrdersService {
@@ -54,6 +90,7 @@ func NewEcomAdminOrdersService(ctx context.Context, db *gorm.DB) *EcomAdminOrder
 		Email:    email.NewClient(cfg.BrevoAPIKey, cfg.BrevoSenderEmail, cfg.BrevoSenderName),
 		Push:     NewPushService(ctx, db),
 		Cfg:      cfg,
+		Activity: NewEcomAdminActivityService(ctx, db),
 	}
 }
 
@@ -122,7 +159,12 @@ func (s *EcomAdminOrdersService) SendOrderStatusEmail(orderID, newStatus string)
 	case "paid":
 		subject = fmt.Sprintf("Pembayaran diterima — Pesanan #%s", shortID)
 		headline = "Pembayaran sudah kami terima"
-		body = fmt.Sprintf("Hai %s, transfer untuk pesanan <b>#%s</b> sudah kami cek dan sesuai.<br><br>Pesananmu segera kami siapkan. Kami kabari lagi begitu paketnya dikirim.", recipientName, shortID)
+		lanjut := "Kami kabari lagi begitu paketnya dikirim."
+		if IsPickup(&order) {
+			// Jangan suruh datang sekarang: barangnya belum disiapkan.
+			lanjut = "Kami kabari lagi begitu pesananmu siap diambil di toko. Mohon jangan datang sebelum ada kabar itu."
+		}
+		body = fmt.Sprintf("Hai %s, transfer untuk pesanan <b>#%s</b> sudah kami cek dan sesuai.<br><br>Pesananmu segera kami siapkan. %s", recipientName, shortID, lanjut)
 		cta = orderURL
 		ctaLabel = "Lihat Pesanan"
 
@@ -153,6 +195,32 @@ func (s *EcomAdminOrdersService) SendOrderStatusEmail(orderID, newStatus string)
 		body = fmt.Sprintf("Hai %s, kurir menandai paket <b>#%s</b> sudah tiba di alamatmu.<br><br>Cek dulu barangnya, lalu konfirmasi supaya pesanan bisa ditandai selesai. Kalau tidak dikonfirmasi dalam 7 hari, sistem otomatis menandai selesai.", recipientName, shortID)
 		cta = orderURL
 		ctaLabel = "Konfirmasi Terima"
+
+	case "ready_pickup":
+		subject = fmt.Sprintf("Pesanan #%s siap diambil — TBK Santi", shortID)
+		headline = "Pesananmu siap diambil"
+		toko := NamaToko(s.DB, TempatDariOrderSource(order.OrderSource))
+		alamat, jam := "", ""
+		var b entity.Branch
+		if s.DB.Where("legacy_location = ?", TempatDariOrderSource(order.OrderSource)).First(&b).Error == nil {
+			toko = b.Name
+			if b.Address != nil {
+				alamat = *b.Address
+			}
+			if b.OpeningHours != nil {
+				jam = *b.OpeningHours
+			}
+		}
+		body = fmt.Sprintf("Hai %s, pesanan <b>#%s</b> sudah kami siapkan dan bisa diambil di <b>%s</b>.", recipientName, shortID, toko)
+		if alamat != "" {
+			body += "<br><br>Alamat: " + alamat
+		}
+		if jam != "" {
+			body += "<br>Jam buka: " + jam
+		}
+		body += fmt.Sprintf("<br><br>Sebutkan nomor pesanan <b>#%s</b> kepada kasir saat mengambil.", shortID)
+		cta = orderURL
+		ctaLabel = "Lihat Pesanan"
 
 	case "completed":
 		subject = fmt.Sprintf("Terima kasih — Pesanan #%s selesai", shortID)
@@ -189,6 +257,8 @@ func (s *EcomAdminOrdersService) SendOrderStatusEmail(orderID, newStatus string)
 		pushBody = "Pesanan sudah dikirim, siap lacak paketmu."
 	case "delivered":
 		pushBody = "Paket sudah sampai. Cek dan konfirmasi ya."
+	case "ready_pickup":
+		pushBody = "Pesananmu siap diambil di toko."
 	case "completed":
 		pushBody = "Terima kasih! Jangan lupa tulis ulasan."
 	}
@@ -206,15 +276,15 @@ func (s *EcomAdminOrdersService) SendOrderStatusEmail(orderID, newStatus string)
 // ketahuan hanya karena belum ada pesanan sungguhan di database.
 func (s *EcomAdminOrdersService) List(status, search, cursor, location string, limit int) (*dto.EcomAdminOrderListResponse, *dto.ApiError) {
 	sumber := SumberPesananTempat(location)
-	q := s.DB.Model(&entity.Order{}).
-		Where("order_source IN ? AND deleted_at IS NULL", sumber)
+	q := s.cakupan(s.DB.Model(&entity.Order{}).
+		Where("order_source IN ? AND deleted_at IS NULL", sumber))
 
 	// Sprint 4 Chunk 4 (31 Jul 2026) — search mode auto-cover semua status.
 	// Kalau admin sudah kasih search keyword, ignore status filter — dia lagi
 	// cari order spesifik, tidak peduli statusnya apa.
 	hasSearch := strings.TrimSpace(search) != ""
 	if !hasSearch && status != "" && status != "all" {
-		q = q.Where("ecom_status = ?", status)
+		q = saringKelompokStatus(q, status)
 	}
 	if hasSearch {
 		term := strings.TrimSpace(search)
@@ -254,14 +324,26 @@ func (s *EcomAdminOrdersService) List(status, search, cursor, location string, l
 		if o.ShippingAddressSnapshot != nil {
 			recipient = extractSnapshotField(*o.ShippingAddressSnapshot, "recipient_name")
 		}
+		courier := ptrString(o.ShippingCourier)
+		// Pesanan ambil di toko tidak punya alamat maupun kode kurir: tanpa
+		// ini daftar + ekspor Excel menampilkan penerima dan kurir kosong.
+		if IsPickup(&o) {
+			courier = LabelAmbilDiToko
+			if recipient == "" {
+				recipient = o.Customer
+			}
+		}
 		items = append(items, dto.EcomAdminOrderListItem{
+			Fulfillment:   o.Fulfillment,
+			HasProof:      strings.TrimSpace(o.PaymentProof) != "",
+			Customer:      o.Customer,
 			ID:            o.ID,
 			Total:         o.Total,
 			ShippingCost:  o.ShippingCost,
 			EcomStatus:    ecomStatus,
 			ItemCount:     len(o.Items),
 			Recipient:     recipient,
-			Courier:       ptrString(o.ShippingCourier),
+			Courier:       courier,
 			AWB:           ptrString(o.ShippingAWB),
 			CreatedAt:     o.CreatedAt.Format(time.RFC3339),
 			PaymentMethod: o.Payment,
@@ -288,7 +370,7 @@ func (s *EcomAdminOrdersService) List(status, search, cursor, location string, l
 	}
 	// Hitungan badge ikut penyaring tempat — angka yang tidak sejalan dengan
 	// daftar di bawahnya membuat orang mengira ada pesanan yang hilang.
-	s.DB.Model(&entity.Order{}).
+	s.cakupan(s.DB.Model(&entity.Order{})).
 		Select("ecom_status, COUNT(*) as cnt").
 		Where("order_source IN ? AND deleted_at IS NULL", sumber).
 		Group("ecom_status").Scan(&counts)
@@ -296,6 +378,15 @@ func (s *EcomAdminOrdersService) List(status, search, cursor, location string, l
 	for _, c := range counts {
 		countMap[c.EcomStatus] = c.Cnt
 	}
+	// Kelompok tab kasir. "perlu_konfirmasi" = menunggu bayar DAN bukti
+	// transfer sudah ada; yang belum mengirim bukti tidak perlu tindakan toko.
+	var buktiMenunggu int64
+	s.cakupan(s.DB.Model(&entity.Order{})).
+		Where("order_source IN ? AND deleted_at IS NULL", sumber).
+		Where(sqlMenungguKonfirmasi).Count(&buktiMenunggu)
+	countMap[KelompokPerluKonfirmasi] = int(buktiMenunggu)
+	countMap[KelompokDikemas] = countMap["paid"] + countMap["processing"]
+	countMap[KelompokDikirim] = countMap["shipped"] + countMap["delivered"]
 
 	return &dto.EcomAdminOrderListResponse{
 		Items:          items,
@@ -310,7 +401,7 @@ func (s *EcomAdminOrdersService) GetDetail(orderID string) (*dto.CustomerOrderDe
 	// Delegate ke customer GetDetail dengan wildcard user (query builder pattern
 	// tidak clean — direct fetch di sini lebih explicit).
 	var order entity.Order
-	if err := s.DB.Preload("Items").Preload("Member").
+	if err := s.cakupan(s.DB.Preload("Items").Preload("Member")).
 		Where("id = ? AND order_source IN ('ecom','home') AND deleted_at IS NULL", orderID).
 		First(&order).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order tidak ditemukan"}
@@ -319,6 +410,22 @@ func (s *EcomAdminOrdersService) GetDetail(orderID string) (*dto.CustomerOrderDe
 	// extra (mis. IP, device fingerprint) tinggal extend di sini.
 	detail := buildEcomOrderDetail(&order)
 	IsiInfoGrupCheckout(s.DB, &order, detail)
+	IsiInfoAmbil(s.DB, &order, detail)
+	// Rekening tujuan pesanan ini — yang dicocokkan dengan mutasi sebelum
+	// mengonfirmasi. Tanpa ini daftar rekening terkirim sebagai null.
+	IsiRekeningTujuan(s.DB, &order, detail)
+	// Siapa yang menandai lunas — hanya untuk tampilan admin/kasir, tidak
+	// pernah dikirim ke customer (GetDetail customer tidak lewat sini).
+	if order.PaymentConfirmedBy != nil && *order.PaymentConfirmedBy != "" {
+		var u entity.User
+		if err := s.DB.Unscoped().Select("id", "fullname").Where("id = ?", *order.PaymentConfirmedBy).First(&u).Error; err == nil {
+			detail.PaymentConfirmedBy = u.FullName
+		} else {
+			detail.PaymentConfirmedBy = "(akun dihapus)"
+		}
+	}
+	detail.LabelBiteship = s.labelBiteshipAktif() && order.BiteshipOrderID != nil &&
+		*order.BiteshipOrderID != "" && order.Fulfillment != "pickup"
 	return detail, nil
 }
 
@@ -374,7 +481,7 @@ func restoreStockForCancelled(tx *gorm.DB, orderID, label, actorID string) error
 // admin tidak accidentally "mark shipped" order yang belum bayar.
 func (s *EcomAdminOrdersService) UpdateStatus(orderID, newStatus, changedBy string) (*dto.CustomerOrderDetail, *dto.ApiError) {
 	var order entity.Order
-	if err := s.DB.Where("id = ? AND order_source IN ('ecom','home') AND deleted_at IS NULL", orderID).First(&order).Error; err != nil {
+	if err := s.cakupan(s.DB).Where("id = ? AND order_source IN ('ecom','home') AND deleted_at IS NULL", orderID).First(&order).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order tidak ditemukan"}
 	}
 
@@ -383,7 +490,7 @@ func (s *EcomAdminOrdersService) UpdateStatus(orderID, newStatus, changedBy stri
 		current = *order.EcomStatus
 	}
 
-	if !isValidTransition(current, newStatus) {
+	if !isValidTransition(current, newStatus, IsPickup(&order)) {
 		return nil, &dto.ApiError{
 			StatusCode: fiber.ErrBadRequest,
 			Message:    "Tidak bisa ubah status " + current + " → " + newStatus,
@@ -397,12 +504,29 @@ func (s *EcomAdminOrdersService) UpdateStatus(orderID, newStatus, changedBy stri
 		}
 	}()
 
+	// Klaim transisinya lebih dulu, dengan status lama sebagai syarat. Status
+	// diperiksa di luar transaksi, jadi tanpa ini pembatalan admin dan cron
+	// kedaluwarsa (atau dua admin) bisa sama-sama lolos dan sama-sama
+	// mengembalikan stok (temuan peninjau 5 Des 2026).
+	klaim := tx.Model(&entity.Order{}).Where("id = ? AND ecom_status = ?", orderID, current).Update("ecom_status", newStatus)
+	if klaim.Error != nil {
+		tx.Rollback()
+		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to update status"}
+	}
+	if klaim.RowsAffected == 0 {
+		tx.Rollback()
+		return nil, &dto.ApiError{StatusCode: fiber.ErrConflict, Message: "Status pesanan baru saja berubah. Muat ulang halaman."}
+	}
+
 	updates := map[string]interface{}{"ecom_status": newStatus}
 
 	// Snapshot waktu tandai sampai — dipakai cron auto-complete 7 hari + FE
 	// display "Sampai N hari lalu, konfirmasi ya!" reminder.
 	if newStatus == "delivered" {
 		updates["ecom_delivered_at"] = time.Now()
+	}
+	if newStatus == "ready_pickup" {
+		updates["pickup_ready_at"] = time.Now()
 	}
 
 	// Cancel / expired → kembalikan stok ke pool bersama (migration 000073) +
@@ -442,6 +566,12 @@ func (s *EcomAdminOrdersService) UpdateStatus(orderID, newStatus, changedBy stri
 		if order.PaymentPaidAt == nil {
 			updates["payment_paid_at"] = time.Now()
 		}
+		// Konfirmasi manual — catat siapa. Bukti transfer bisa dipalsukan,
+		// dan sejak kasir ikut mengonfirmasi (6 Des 2026) yang menekan
+		// tombol ini tidak selalu Bu Santi.
+		if changedBy != "" {
+			updates["payment_confirmed_by"] = changedBy
+		}
 	}
 
 	// Completed → POS side juga completed (kalau belum). Aman di-set ulang.
@@ -458,6 +588,9 @@ func (s *EcomAdminOrdersService) UpdateStatus(orderID, newStatus, changedBy stri
 	}
 
 	s.Log.Info().Str("order_id", orderID).Str("from", current).Str("to", newStatus).Str("by", changedBy).Msg("ecom order status changed")
+	s.catat(changedBy, "order_status_changed", orderID,
+		fmt.Sprintf("Pesanan #%s: %s → %s", potongID(orderID), LabelStatusEcom(current), LabelStatusEcom(newStatus)),
+		map[string]interface{}{"from": current, "to": newStatus, "total": order.Total})
 
 	// Fire email milestone — shipped/delivered/completed (paid handled di
 	// checkout_usecase saat webhook PG). Async, best-effort.
@@ -465,7 +598,8 @@ func (s *EcomAdminOrdersService) UpdateStatus(orderID, newStatus, changedBy stri
 	// ini customer yang sudah transfer dan mengunggah bukti tidak menerima
 	// kabar apa pun setelah admin mengonfirmasi — dia akan bertanya lewat
 	// WhatsApp, persis gesekan yang mau dihilangkan oleh unggah bukti di web.
-	if newStatus == "paid" || newStatus == "shipped" || newStatus == "delivered" || newStatus == "completed" {
+	if newStatus == "paid" || newStatus == "shipped" || newStatus == "delivered" ||
+		newStatus == "ready_pickup" || newStatus == "completed" {
 		go s.SendOrderStatusEmail(orderID, newStatus)
 	}
 
@@ -479,12 +613,15 @@ func (s *EcomAdminOrdersService) SetShipping(orderID, awb, courier, service, cha
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Nomor resi wajib"}
 	}
 	var order entity.Order
-	if err := s.DB.Where("id = ? AND order_source IN ('ecom','home') AND deleted_at IS NULL", orderID).First(&order).Error; err != nil {
+	if err := s.cakupan(s.DB).Where("id = ? AND order_source IN ('ecom','home') AND deleted_at IS NULL", orderID).First(&order).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order tidak ditemukan"}
 	}
 	current := ""
 	if order.EcomStatus != nil {
 		current = *order.EcomStatus
+	}
+	if IsPickup(&order) {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Pesanan ini diambil di toko, tidak memakai resi"}
 	}
 	if current != "paid" && current != "processing" && current != "shipped" {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Set resi hanya untuk order paid/processing/shipped (current: " + current + ")"}
@@ -501,11 +638,20 @@ func (s *EcomAdminOrdersService) SetShipping(orderID, awb, courier, service, cha
 		updates["shipping_service"] = service
 	}
 
-	if err := s.DB.Model(&entity.Order{}).Where("id = ?", orderID).Updates(updates).Error; err != nil {
+	// Syarat status lama ikut di WHERE: kalau pesanan baru saja dibatalkan
+	// (admin di panel, cron, atau webhook kurir) di sela pemeriksaan di atas,
+	// resi tidak boleh menghidupkannya kembali jadi "dikirim".
+	res := s.DB.Model(&entity.Order{}).Where("id = ? AND ecom_status = ?", orderID, current).Updates(updates)
+	if res.Error != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to save resi"}
+	}
+	if res.RowsAffected == 0 {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrConflict, Message: "Status pesanan baru saja berubah. Muat ulang halaman."}
 	}
 
 	s.Log.Info().Str("order_id", orderID).Str("awb", awb).Str("by", changedBy).Msg("ecom order resi set + shipped")
+	s.catat(changedBy, "order_resi_set", orderID,
+		fmt.Sprintf("Pesanan #%s: resi %s", potongID(orderID), awb), nil)
 	// Auto-transition ke shipped di SetShipping — email dengan info resi.
 	go s.SendOrderStatusEmail(orderID, "shipped")
 	return s.GetDetail(orderID)
@@ -522,7 +668,25 @@ func (s *EcomAdminOrdersService) SetShipping(orderID, awb, courier, service, cha
 //	shipped   → completed  (admin force complete kalau customer complain
 //	                        sudah terima tapi lupa konfirmasi — edge case)
 //	delivered → cancelled  (kalau ada dispute / komplain valid → refund flow)
-func isValidTransition(from, to string) bool {
+func isValidTransition(from, to string, pickup bool) bool {
+	// Ambil di toko (2 Des 2026): tidak ada kurir, jadi tidak pernah
+	// shipped/delivered. "Siap diambil" menggantikan keduanya, dan "Sudah
+	// diambil" adalah completed. Pesanan kirim tidak boleh masuk ready_pickup:
+	// customer akan datang ke toko untuk paket yang sedang di jalan.
+	if pickup {
+		allowedPickup := map[string][]string{
+			"pending_payment": {"paid", "cancelled", "expired"},
+			"paid":            {"processing", "ready_pickup", "cancelled"},
+			"processing":      {"ready_pickup", "cancelled"},
+			"ready_pickup":    {"completed", "cancelled"},
+		}
+		for _, t := range allowedPickup[from] {
+			if t == to {
+				return true
+			}
+		}
+		return false
+	}
 	allowed := map[string][]string{
 		"pending_payment": {"paid", "cancelled", "expired"},
 		"paid":            {"processing", "shipped", "cancelled"},
@@ -550,6 +714,11 @@ func buildEcomOrderDetail(order *entity.Order) *dto.CustomerOrderDetail {
 		ecomStatus = *order.EcomStatus
 	}
 	detail := &dto.CustomerOrderDetail{
+		// Toko pesanan: dipakai label cetak admin untuk alamat pengirim.
+		// Dulu hanya detail versi customer yang mengisinya, jadi label
+		// pesanan Bekasi dari panel admin mencetak toko rumah sebagai
+		// pengirim (temuan peninjau frontend 5 Des 2026).
+		Location:     TempatDariOrderSource(order.OrderSource),
 		ID:           order.ID,
 		Subtotal:     order.Subtotal,
 		ShippingCost: order.ShippingCost,
@@ -771,6 +940,9 @@ func (s *EcomAdminOrdersService) CreateBiteshipShipment(orderID, changedBy strin
 	var order entity.Order
 	if err := s.DB.Preload("Items").Where("id = ? AND order_source IN ('ecom','home') AND deleted_at IS NULL", orderID).First(&order).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order tidak ditemukan"}
+	}
+	if IsPickup(&order) {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Pesanan ini diambil di toko, tidak perlu kurir"}
 	}
 	tempat := TempatDariOrderSource(order.OrderSource)
 	if !s.shippingClient(tempat).CanCreateOrder() {

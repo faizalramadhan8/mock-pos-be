@@ -73,7 +73,10 @@ type Config struct {
 	// (docs: https://biteship.com/id/docs/api/rates). Kalau area_id kosong
 	// tapi postal_code di-set, request tetap jalan.
 	BiteshipOriginPostal string `koanf:"BITESHIP_ORIGIN_POSTAL_CODE"`
-	BiteshipCouriers     string `koanf:"BITESHIP_COURIERS"` // comma-separated; default "jne,jnt,sicepat,anteraja"
+	// BiteshipLabelAPI — Shipping Label API (label resmi berbarcode). Butuh
+	// paket Biteship Grow ke atas; di Starter API-nya menjawab 422. Mati =
+	// tombol "Label Biteship" tidak ditampilkan sama sekali.
+	BiteshipLabelAPI bool `koanf:"BITESHIP_LABEL_API"`
 
 	// Biteship Order API — untuk buat shipping order beneran + trigger pickup.
 	// Origin (shipper) info di-attach ke setiap request Create Order.
@@ -103,6 +106,12 @@ type Config struct {
 	BrevoAPIKey      string `koanf:"BREVO_API_KEY"`
 	BrevoSenderEmail string `koanf:"BREVO_SENDER_EMAIL"` // e.g. noreply@tbksanti.id
 	BrevoSenderName  string `koanf:"BREVO_SENDER_NAME"`  // e.g. "TBK Santi"
+
+	// Login Google (6 Des 2026). Client ID OAuth "Web application" dari Google
+	// Cloud Console. Bukan rahasia (tampil di setiap halaman login), dan
+	// client secret TIDAK dipakai: token diverifikasi dengan kunci publik
+	// Google. Kosong = tombol Google tidak tampil.
+	GoogleClientID string `koanf:"GOOGLE_CLIENT_ID"`
 }
 
 func (c *Config) GetGormAddress() string {

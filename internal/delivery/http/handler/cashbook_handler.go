@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 	"strconv"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
@@ -34,7 +35,7 @@ func (ctrl *CashbookController) GetOpeningBalance(c *fiber.Ctx) error {
 	if year == 0 || month == 0 {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: "year & month required"})
 	}
-	resp, fail := ctrl.Service.GetOpeningBalance(year, month)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetOpeningBalance(year, month)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -52,7 +53,7 @@ func (ctrl *CashbookController) SetOpeningBalance(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.SetOpeningBalance(req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).SetOpeningBalance(req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -61,7 +62,7 @@ func (ctrl *CashbookController) SetOpeningBalance(c *fiber.Ctx) error {
 
 // ListOpeningBalances GET /cashbook/opening/all
 func (ctrl *CashbookController) ListOpeningBalances(c *fiber.Ctx) error {
-	rows, fail := ctrl.Service.ListOpeningBalances()
+	rows, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ListOpeningBalances()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

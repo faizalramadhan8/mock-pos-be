@@ -15,8 +15,10 @@ import (
 )
 
 type CashbookService struct {
-	Log  *zerolog.Logger
-	Repo *repository.CashbookRepository
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 4).
+	Cabang string
+	Log    *zerolog.Logger
+	Repo   *repository.CashbookRepository
 }
 
 func NewCashbookService(ctx context.Context, db *gorm.DB) *CashbookService {
@@ -45,6 +47,7 @@ func (s *CashbookService) GetOpeningBalance(year, month int) (*dto.CashbookOpeni
 func (s *CashbookService) SetOpeningBalance(req dto.SetOpeningBalanceRequest, userID string) (*dto.CashbookOpeningBalanceResponse, *dto.ApiError) {
 	ob := &entity.CashbookOpeningBalance{
 		ID:        uuid.New().String(),
+		BranchID:  s.Cabang,
 		Year:      req.Year,
 		Month:     req.Month,
 		Balance:   req.Balance,

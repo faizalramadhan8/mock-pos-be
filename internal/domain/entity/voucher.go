@@ -9,8 +9,11 @@ import (
 // EcomVoucher — kode diskon untuk storefront. Kode CASE-INSENSITIVE
 // (di-uppercase saat store/compare di service layer).
 type EcomVoucher struct {
-	ID   string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
-	Code string `gorm:"type:varchar(50);not null;uniqueIndex" json:"code"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang (migration 000086). Diisi otomatis dari location lama
+	// di BeforeCreate (entity/cabang.go) selama Tahap 2a.
+	BranchID *string `gorm:"column:branch_id;type:varchar(36)" json:"branch_id,omitempty"`
+	Code     string  `gorm:"type:varchar(50);not null;uniqueIndex" json:"code"`
 	// Location: 'home' | 'store'. Voucher milik SATU toko — potongannya hanya
 	// mengenai pesanan toko itu. Tidak ada nilai "semua toko": voucher global
 	// di keranjang dua toko memaksa potongannya dibagi, dan Bu Santi minta

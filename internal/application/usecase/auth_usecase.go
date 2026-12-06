@@ -2,8 +2,11 @@ package usecase
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/faizalramadhan/pos-be/internal/infrastructure/config"
 	"github.com/faizalramadhan/pos-be/internal/infrastructure/database"
 	"github.com/faizalramadhan/pos-be/internal/infrastructure/email"
+	"github.com/faizalramadhan/pos-be/internal/infrastructure/googleauth"
 	"github.com/faizalramadhan/pos-be/pkg/util"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
@@ -31,6 +35,9 @@ type AuthService struct {
 	Redis   *redis.Client
 	Device  *DeviceService
 	Email   *email.Client
+	// Google — verifikator ID token login Google. Satu per service supaya
+	// cache kunci publik Google bertahan antar permintaan.
+	Google *googleauth.Verifikator
 }
 
 func NewAuthService(ctx context.Context, db *gorm.DB) *AuthService {
@@ -44,6 +51,7 @@ func NewAuthService(ctx context.Context, db *gorm.DB) *AuthService {
 		Redis:   redisInstance.GetRedisClient(ctx),
 		Device:  NewDeviceService(ctx, db),
 		Email:   email.NewClient(configs.BrevoAPIKey, configs.BrevoSenderEmail, configs.BrevoSenderName),
+		Google:  googleauth.Baru(configs.GoogleClientID),
 	}
 }
 
@@ -111,7 +119,23 @@ func (s *AuthService) RegisterCustomer(req dto.CustomerRegisterRequest) (*dto.Lo
 	}, nil
 }
 
-func (s *AuthService) Register(req dto.RegisterRequest) (*dto.RegisterResponse, *dto.ApiError) {
+func (s *AuthService) Register(req dto.RegisterRequest, actor *dto.JWTClaims) (*dto.RegisterResponse, *dto.ApiError) {
+	pelaku, fail := s.pelaku(actor)
+	if fail != nil {
+		return nil, fail
+	}
+	roleBaru := req.Role
+	if roleBaru == "" {
+		roleBaru = string(enum.RoleUser)
+	}
+	cabang, fail := s.cabangKaryawan(roleBaru, req.BranchID)
+	if fail != nil {
+		return nil, fail
+	}
+	if fail := bolehMemberiRole(pelaku, roleBaru, cabang); fail != nil {
+		return nil, fail
+	}
+
 	exists, err := s.Repo.ExistsByEmail(req.Email)
 	if err != nil {
 		s.Log.Error().Msg(err.Error())
@@ -167,6 +191,7 @@ func (s *AuthService) Register(req dto.RegisterRequest) (*dto.RegisterResponse, 
 		Role:        role,
 		NIK:         req.NIK,
 		IsActive:    true,
+		BranchID:    cabang,
 	}
 
 	if req.DateOfBirth != "" {
@@ -195,27 +220,22 @@ func (s *AuthService) Register(req dto.RegisterRequest) (*dto.RegisterResponse, 
 }
 
 func (s *AuthService) Login(req dto.LoginRequest, userAgent, baseURL string) (*dto.LoginResponse, *dto.DevicePendingResponse, *dto.ApiError) {
+	// Email tak terdaftar dan password salah dijawab SAMA (5 Des 2026): dulu
+	// "User not found" (404) vs "Invalid credentials" (401), sehingga siapa
+	// pun bisa menebak email mana yang punya akun. Status nonaktif baru
+	// diberitahukan setelah password terbukti benar.
 	user, err := s.Repo.FindByEmail(req.Email)
 	if err != nil {
-		s.Log.Error().Msg(err.Error())
-		return nil, nil, &dto.ApiError{
-			StatusCode: fiber.ErrNotFound,
-			Message:    "User not found",
-		}
+		_ = bcrypt.CompareHashAndPassword(hashPengganti, []byte(req.Password))
+		return nil, nil, &dto.ApiError{StatusCode: fiber.ErrUnauthorized, Message: "Invalid credentials"}
 	}
-
+	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)); err != nil {
+		return nil, nil, &dto.ApiError{StatusCode: fiber.ErrUnauthorized, Message: "Invalid credentials"}
+	}
 	if !user.IsActive {
 		return nil, nil, &dto.ApiError{
 			StatusCode: fiber.ErrForbidden,
 			Message:    "Account is deactivated",
-		}
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)); err != nil {
-		s.Log.Error().Msg(err.Error())
-		return nil, nil, &dto.ApiError{
-			StatusCode: fiber.ErrUnauthorized,
-			Message:    "Invalid credentials",
 		}
 	}
 
@@ -281,6 +301,7 @@ func (s *AuthService) toUserResponse(user *entity.User) dto.UserResponse {
 		Initials:  getInitials(user.FullName),
 		CreatedAt: user.CreatedAt.Format(time.RFC3339),
 	}
+	resp.BranchID, resp.BranchSlug, resp.BranchName = s.isiCabang(user.BranchID)
 	if user.DateOfBirth != nil {
 		dob := user.DateOfBirth.Format("2006-01-02")
 		resp.DateOfBirth = &dob
@@ -302,7 +323,7 @@ func getInitials(name string) string {
 
 func (s *AuthService) GetSession(claims *dto.JWTClaims) (*dto.UserSessions, *dto.ApiError) {
 	ctx := context.Background()
-	cacheKey := fmt.Sprintf("user:session:%s", claims.ID)
+	cacheKey := kunciSesi(claims.ID)
 
 	cachedData, err := s.Redis.Get(ctx, cacheKey).Result()
 	if err == nil && cachedData != "" {
@@ -328,6 +349,7 @@ func (s *AuthService) GetSession(claims *dto.JWTClaims) (*dto.UserSessions, *dto
 		FullName: user.FullName,
 		Role:     string(user.Role),
 	}
+	session.BranchID, session.BranchSlug, session.BranchName = s.isiCabang(user.BranchID)
 
 	sessionJSON, err := json.Marshal(session)
 	if err == nil {
@@ -346,7 +368,14 @@ func (s *AuthService) Logout() *dto.ApiError {
 	return nil
 }
 
-func (s *AuthService) GetAllUsers() ([]dto.UserResponse, *dto.ApiError) {
+// GetAllUsers — superadmin melihat semua akun. Admin hanya karyawan
+// cabangnya sendiri (Tahap 2b): dulu admin menerima SEMUA akun, termasuk
+// email dan nomor HP seluruh customer toko online.
+func (s *AuthService) GetAllUsers(actor *dto.JWTClaims) ([]dto.UserResponse, *dto.ApiError) {
+	pelaku, fail := s.pelaku(actor)
+	if fail != nil {
+		return nil, fail
+	}
 	users, err := s.Repo.FindAll()
 	if err != nil {
 		s.Log.Error().Err(err).Msg("Failed to fetch users")
@@ -358,12 +387,17 @@ func (s *AuthService) GetAllUsers() ([]dto.UserResponse, *dto.ApiError) {
 
 	var result []dto.UserResponse
 	for _, u := range users {
+		if string(pelaku.Role) != "superadmin" {
+			if pelaku.BranchID == nil || u.BranchID == nil || *u.BranchID != *pelaku.BranchID {
+				continue
+			}
+		}
 		result = append(result, s.toUserResponse(&u))
 	}
 	return result, nil
 }
 
-func (s *AuthService) UpdateUser(id string, req dto.UpdateUserRequest) (*dto.UserResponse, *dto.ApiError) {
+func (s *AuthService) UpdateUser(id string, req dto.UpdateUserRequest, actor *dto.JWTClaims) (*dto.UserResponse, *dto.ApiError) {
 	user, err := s.Repo.FindByID(id)
 	if err != nil {
 		return nil, &dto.ApiError{
@@ -371,6 +405,33 @@ func (s *AuthService) UpdateUser(id string, req dto.UpdateUserRequest) (*dto.Use
 			Message:    "User not found",
 		}
 	}
+	pelaku, fail := s.pelaku(actor)
+	if fail != nil {
+		return nil, fail
+	}
+	if fail := bolehKelola(pelaku, user); fail != nil {
+		return nil, fail
+	}
+	// Role + cabang yang AKAN berlaku, diperiksa bersama: mengganti role ke
+	// kasir tanpa cabang, atau memindah cabang ke cabang online, ditolak.
+	roleBaru := string(user.Role)
+	if req.Role != "" {
+		roleBaru = req.Role
+	}
+	cabangBaru := ""
+	if req.BranchID != nil {
+		cabangBaru = *req.BranchID
+	} else if user.BranchID != nil {
+		cabangBaru = *user.BranchID
+	}
+	cabang, fail := s.cabangKaryawan(roleBaru, cabangBaru)
+	if fail != nil {
+		return nil, fail
+	}
+	if fail := bolehMemberiRole(pelaku, roleBaru, cabang); fail != nil {
+		return nil, fail
+	}
+	user.BranchID = cabang
 
 	if req.FullName != "" {
 		user.FullName = req.FullName
@@ -398,13 +459,40 @@ func (s *AuthService) UpdateUser(id string, req dto.UpdateUserRequest) (*dto.Use
 			Message:    "Failed to update user",
 		}
 	}
+	// Sesi di-cache 1 jam. Tanpa ini karyawan yang dipindah cabang tetap
+	// diarahkan ke cabang lama sampai cache-nya kedaluwarsa.
+	s.lupakanSesi(user.ID)
 
 	resp := s.toUserResponse(user)
 	return &resp, nil
 }
 
-func (s *AuthService) ToggleUserActive(id string) (*dto.UserResponse, *dto.ApiError) {
+// kunciSesi — "v2" sejak sesi membawa cabang (2 Des 2026): cache lama
+// tanpa kolom cabang tidak boleh terbaca setelah deploy.
+func kunciSesi(userID string) string {
+	return fmt.Sprintf("user:session:v2:%s", userID)
+}
+
+func (s *AuthService) lupakanSesi(userID string) {
+	if s.Redis == nil {
+		return
+	}
+	if err := s.Redis.Del(context.Background(), kunciSesi(userID)).Err(); err != nil {
+		s.Log.Warn().Err(err).Str("user", userID).Msg("hapus cache sesi gagal")
+	}
+}
+
+func (s *AuthService) ToggleUserActive(id string, actor *dto.JWTClaims) (*dto.UserResponse, *dto.ApiError) {
 	user, err := s.Repo.FindByID(id)
+	if err == nil {
+		pelaku, fail := s.pelaku(actor)
+		if fail != nil {
+			return nil, fail
+		}
+		if fail := bolehKelola(pelaku, user); fail != nil {
+			return nil, fail
+		}
+	}
 	if err != nil {
 		return nil, &dto.ApiError{
 			StatusCode: fiber.ErrNotFound,
@@ -421,12 +509,24 @@ func (s *AuthService) ToggleUserActive(id string) (*dto.UserResponse, *dto.ApiEr
 		}
 	}
 
+	// Akun yang dinonaktifkan tidak boleh tetap terbaca aktif dari cache sesi.
+	s.lupakanSesi(user.ID)
+
 	resp := s.toUserResponse(user)
 	return &resp, nil
 }
 
-func (s *AuthService) ResetPassword(id string, req dto.ResetPasswordRequest) *dto.ApiError {
+func (s *AuthService) ResetPassword(id string, req dto.ResetPasswordRequest, actor *dto.JWTClaims) *dto.ApiError {
 	user, err := s.Repo.FindByID(id)
+	if err == nil {
+		pelaku, fail := s.pelaku(actor)
+		if fail != nil {
+			return fail
+		}
+		if fail := bolehKelola(pelaku, user); fail != nil {
+			return fail
+		}
+	}
 	if err != nil {
 		return &dto.ApiError{
 			StatusCode: fiber.ErrNotFound,
@@ -443,6 +543,9 @@ func (s *AuthService) ResetPassword(id string, req dto.ResetPasswordRequest) *dt
 	}
 
 	user.Password = string(hashedPassword)
+	// Password di-reset admin = token lama karyawan itu berhenti berlaku.
+	cabut := time.Now()
+	user.SesiDicabutAt = &cabut
 	if err := s.Repo.Update(user); err != nil {
 		return &dto.ApiError{
 			StatusCode: fiber.ErrInternalServerError,
@@ -450,6 +553,7 @@ func (s *AuthService) ResetPassword(id string, req dto.ResetPasswordRequest) *dt
 		}
 	}
 
+	LupakanSesiAkun(user.ID)
 	return nil
 }
 
@@ -492,8 +596,11 @@ func (s *AuthService) SendPasswordResetOTP(emailAddr string) *dto.ApiError {
 
 	user, err := s.Repo.FindByEmail(emailAddr)
 	if err != nil || user == nil {
-		// Email tidak terdaftar — silent (jangan leak).
-		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "email not found"}
+		// Email tidak terdaftar — jawaban SAMA dengan email terdaftar. Komentar
+		// lama sudah berniat "jangan leak", tapi kodenya mengembalikan 404,
+		// jadi siapa pun bisa menebak email mana yang punya akun.
+		s.Redis.Set(ctx, rlKey, "1", 60*time.Second)
+		return nil
 	}
 
 	// Generate OTP 6 digit. Pakai crypto/rand di production biar unpredictable;
@@ -508,6 +615,8 @@ func (s *AuthService) SendPasswordResetOTP(emailAddr string) *dto.ApiError {
 	}
 	// Set rate-limit marker.
 	s.Redis.Set(ctx, rlKey, "1", 60*time.Second)
+	// Kode baru = jatah salah baru.
+	s.Redis.Del(ctx, "pwd_reset_fail:"+strings.ToLower(emailAddr))
 
 	// Kirim email — best-effort di goroutine supaya tidak block request.
 	name := user.FullName
@@ -538,6 +647,19 @@ func (s *AuthService) SendPasswordResetOTP(emailAddr string) *dto.ApiError {
 
 // ConfirmPasswordResetOTP — verify OTP dari Redis, set password baru,
 // invalidate OTP + rate-limit key supaya tidak reuse.
+// batasSalahOTPHarian — total kode OTP salah per email per 24 jam.
+const batasSalahOTPHarian = 20
+
+// LupakanSesiAkun — dipasang router ke middleware.LupakanCabangUser.
+// Usecase tidak mengimpor middleware; tanpa kait ini sesi yang dicabut
+// (reset password) baru berhenti setelah cache 30 detik kedaluwarsa.
+var LupakanSesiAkun = func(userID string) {}
+
+// hashPengganti — dibandingkan saat email tidak terdaftar, supaya waktu
+// jawab login sama dengan password salah (tanpa ini selisih waktu bcrypt
+// membocorkan email mana yang punya akun).
+var hashPengganti, _ = bcrypt.GenerateFromPassword([]byte("bukan-password-siapa-pun"), bcrypt.DefaultCost)
+
 func (s *AuthService) ConfirmPasswordResetOTP(req dto.PasswordResetConfirmOTP) *dto.ApiError {
 	ctx := context.Background()
 	otpKey := "pwd_reset_otp:" + strings.ToLower(req.Email)
@@ -545,7 +667,27 @@ func (s *AuthService) ConfirmPasswordResetOTP(req dto.PasswordResetConfirmOTP) *
 	if err != nil || stored == "" {
 		return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "OTP tidak valid atau sudah expired"}
 	}
-	if stored != req.OTP {
+	// Maksimal 5 kali salah per kode, lalu kodenya hangus (temuan keamanan
+	// 5 Des 2026). Dulu tanpa batas: kode 6 digit berlaku 10 menit bisa
+	// ditebak habis, termasuk untuk akun superadmin.
+	failKey := "pwd_reset_fail:" + strings.ToLower(req.Email)
+	// Batas HARIAN di samping batas per kode. Penghitung per kode dihapus
+	// tiap kode baru diminta (boleh tiap 60 detik), jadi tanpa ini penebak
+	// mendapat ~7.200 tebakan sehari. Penghitung harian tidak ikut dihapus.
+	hariKey := "pwd_reset_fail_hari:" + strings.ToLower(req.Email)
+	if n, _ := s.Redis.Get(ctx, hariKey).Int(); n >= batasSalahOTPHarian {
+		return &dto.ApiError{StatusCode: fiber.ErrTooManyRequests, Message: "Terlalu banyak percobaan hari ini. Coba lagi besok."}
+	}
+	if subtle.ConstantTimeCompare([]byte(stored), []byte(req.OTP)) != 1 {
+		if h, _ := s.Redis.Incr(ctx, hariKey).Result(); h == 1 {
+			s.Redis.Expire(ctx, hariKey, 24*time.Hour)
+		}
+		n, _ := s.Redis.Incr(ctx, failKey).Result()
+		s.Redis.Expire(ctx, failKey, 10*time.Minute)
+		if n >= 5 {
+			s.Redis.Del(ctx, otpKey)
+			return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Terlalu banyak percobaan. Minta kode baru."}
+		}
 		return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Kode OTP salah"}
 	}
 
@@ -559,35 +701,32 @@ func (s *AuthService) ConfirmPasswordResetOTP(req dto.PasswordResetConfirmOTP) *
 		return &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to hash password"}
 	}
 	user.Password = string(hashed)
+	// Reset password = semua token lama berhenti berlaku (migration 000089):
+	// orang me-reset biasanya karena curiga akunnya dipakai orang lain.
+	cabut := time.Now()
+	user.SesiDicabutAt = &cabut
 	if err := s.Repo.Update(user); err != nil {
 		return &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to save password"}
 	}
 
 	// Consume OTP + clear rate limit (biar user bisa login langsung).
 	s.Redis.Del(ctx, otpKey)
+	s.Redis.Del(ctx, failKey)
+	s.Redis.Del(ctx, hariKey)
+	LupakanSesiAkun(user.ID)
 	s.Redis.Del(ctx, "pwd_reset_rl:"+strings.ToLower(req.Email))
-
-	// Optional: invalidate session cache supaya JWT lama harus re-login.
-	// Tidak strictly needed — password baru pakai untuk future login;
-	// existing JWT tetap valid (long-lived). Skip untuk simplicity.
 
 	return nil
 }
 
-// generate6DigitOTP — pakai time nano+uuid low bits sebagai seed pseudo-random.
-// Cukup random untuk short-lived (10min TTL) + rate-limited. Kalau nanti mau
-// crypto-secure, ganti ke crypto/rand.
+// generate6DigitOTP — dari crypto/rand (5 Des 2026). Dulu dari jam +
+// beberapa bit UUID, yang bisa diperkirakan.
 func generate6DigitOTP() string {
-	// XOR nano dengan bits terakhir uuid untuk sedikit entropy tambahan.
-	n := time.Now().UnixNano()
-	u := uuid.New()
-	seed := n ^ int64(u[0])<<48 ^ int64(u[1])<<40 ^ int64(u[2])<<32
-	// Modulo 1000000, pad leading zero.
-	val := seed % 1_000_000
-	if val < 0 {
-		val = -val
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return fmt.Sprintf("%06d", time.Now().UnixNano()%1_000_000)
 	}
-	return fmt.Sprintf("%06d", val)
+	return fmt.Sprintf("%06d", n.Int64())
 }
 
 func (s *AuthService) ChangePassword(userID string, req dto.ChangePasswordRequest) *dto.ApiError {
@@ -612,7 +751,18 @@ func (s *AuthService) ChangePassword(userID string, req dto.ChangePasswordReques
 	return nil
 }
 
-func (s *AuthService) DeleteUser(id string) *dto.ApiError {
+func (s *AuthService) DeleteUser(id string, actor *dto.JWTClaims) *dto.ApiError {
+	target, err := s.Repo.FindByID(id)
+	if err != nil {
+		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "User not found"}
+	}
+	pelaku, fail := s.pelaku(actor)
+	if fail != nil {
+		return fail
+	}
+	if fail := bolehKelola(pelaku, target); fail != nil {
+		return fail
+	}
 	if err := s.Repo.Delete(id); err != nil {
 		s.Log.Error().Err(err).Msg("Failed to delete user")
 		return &dto.ApiError{

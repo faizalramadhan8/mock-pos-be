@@ -189,7 +189,22 @@ func (s *DeviceService) ListByUser(userID string) ([]dto.DeviceResponse, *dto.Ap
 	return out, nil
 }
 
-func (s *DeviceService) Revoke(id string) *dto.ApiError {
+// milikUser — perangkat :device_id harus milik akun :id di URL. Kalau
+// tidak, pemeriksaan hak atas :id tidak ada artinya: cukup pasang id akun
+// sendiri dan id perangkat orang lain.
+func (s *DeviceService) milikUser(userID, deviceID string) *dto.ApiError {
+	var n int64
+	s.DeviceR.DB.Model(&entity.TrustedDevice{}).Where("id = ? AND user_id = ?", deviceID, userID).Count(&n)
+	if n == 0 {
+		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Device not found"}
+	}
+	return nil
+}
+
+func (s *DeviceService) Revoke(userID, id string) *dto.ApiError {
+	if fail := s.milikUser(userID, id); fail != nil {
+		return fail
+	}
 	if err := s.DeviceR.Delete(id); err != nil {
 		return &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: err.Error()}
 	}
@@ -198,7 +213,10 @@ func (s *DeviceService) Revoke(id string) *dto.ApiError {
 
 // EmergencyApprove is used by superadmin to approve a device directly, e.g.
 // when WAHA is unavailable.
-func (s *DeviceService) EmergencyApprove(id string) *dto.ApiError {
+func (s *DeviceService) EmergencyApprove(userID, id string) *dto.ApiError {
+	if fail := s.milikUser(userID, id); fail != nil {
+		return fail
+	}
 	dev := &entity.TrustedDevice{ID: id}
 	if err := s.DeviceR.DB.First(dev, "id = ?", id).Error; err != nil {
 		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Device not found"}
@@ -259,8 +277,11 @@ func (s *DeviceService) notifyOwner(dev *entity.TrustedDevice, user *entity.User
 	if base == "" {
 		s.Log.Warn().Msg("No base URL (request nor APP_URL); approval links will not be clickable")
 	}
-	approveURL := fmt.Sprintf("%s/approve?t=%s", base, dev.ApprovalCode)
-	rejectURL := fmt.Sprintf("%s/reject?t=%s", base, dev.ApprovalCode)
+	// POS di bawah /kasir sejak 2 Des 2026. Base diambil dari alamat tempat
+	// kasir login (domain utama atau alamat cabang); dua-duanya menyajikan
+	// POS di /kasir/, jadi tautannya bekerja dari mana pun.
+	approveURL := fmt.Sprintf("%s/kasir/approve?t=%s", base, dev.ApprovalCode)
+	rejectURL := fmt.Sprintf("%s/kasir/reject?t=%s", base, dev.ApprovalCode)
 
 	// URL wajib berdiri di baris sendiri supaya WhatsApp mobile (Android/iOS)
 	// auto-link dengan benar — kalau digabung seperti "Approve: <url>" kadang

@@ -2,7 +2,7 @@ package handler
 
 import (
 	"context"
-	"fmt"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
 	"github.com/faizalramadhan/pos-be/internal/application/usecase"
@@ -51,6 +51,35 @@ func (ctrl *AuthController) RegisterCustomer(c *fiber.Ctx) error {
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Registration successful", Body: resp})
 }
 
+// GoogleConfig — Client ID untuk tombol "Masuk dengan Google" (publik).
+func (ctrl *AuthController) GoogleConfig(c *fiber.Ctx) error {
+	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "OK",
+		Body: fiber.Map{"client_id": ctrl.AuthService.GoogleClientID()}})
+}
+
+// LoginGoogle — tukar ID token Google dengan token kita. Customer saja.
+func (ctrl *AuthController) LoginGoogle(c *fiber.Ctx) error {
+	var req dto.GoogleLoginRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.StatusBadRequest, Message: "Body tidak valid"})
+	}
+	if err := util.ValidateRequest(req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.StatusBadRequest, Message: "Token Google wajib", Error: err})
+	}
+	resp, pending, fail := ctrl.AuthService.LoginGoogle(req, c.Get(fiber.HeaderUserAgent), extractBaseURL(c))
+	if fail != nil {
+		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
+			Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message,
+		})
+	}
+	if pending != nil {
+		return c.Status(fiber.StatusAccepted).JSON(dto.ApiResponse{
+			Code: fiber.StatusAccepted, Message: "Menunggu persetujuan owner.", Body: pending,
+		})
+	}
+	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Login successful", Body: resp})
+}
+
 func (ctrl *AuthController) Register(c *fiber.Ctx) error {
 	var req dto.RegisterRequest
 
@@ -62,7 +91,8 @@ func (ctrl *AuthController) Register(c *fiber.Ctx) error {
 		})
 	}
 
-	ctrl.Log.Info().Msg(fmt.Sprintf("User register: %v", util.FormattedJson(req)))
+	// Jangan log req utuh: isinya password mentah (6 Des 2026).
+	ctrl.Log.Info().Msgf("User register: %s", req.Email)
 
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{
@@ -72,7 +102,7 @@ func (ctrl *AuthController) Register(c *fiber.Ctx) error {
 		})
 	}
 
-	resp, fail := ctrl.AuthService.Register(req)
+	resp, fail := ctrl.AuthService.Register(req, sesiDari(c))
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code:    fail.StatusCode.Code,
@@ -101,7 +131,8 @@ func (ctrl *AuthController) Login(c *fiber.Ctx) error {
 		})
 	}
 
-	ctrl.Log.Info().Msg(fmt.Sprintf("User login: %v", util.FormattedJson(req)))
+	// Jangan log req utuh: isinya password mentah (6 Des 2026).
+	ctrl.Log.Info().Msgf("User login: %s", req.Email)
 
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{
@@ -175,7 +206,7 @@ func (ctrl *AuthController) Logout(c *fiber.Ctx) error {
 }
 
 func (ctrl *AuthController) GetAllUsers(c *fiber.Ctx) error {
-	users, fail := ctrl.AuthService.GetAllUsers()
+	users, fail := ctrl.AuthService.GetAllUsers(sesiDari(c))
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code:    fail.StatusCode.Code,
@@ -203,7 +234,10 @@ func (ctrl *AuthController) UpdateUser(c *fiber.Ctx) error {
 		})
 	}
 
-	resp, fail := ctrl.AuthService.UpdateUser(id, req)
+	resp, fail := ctrl.AuthService.UpdateUser(id, req, sesiDari(c))
+	// Cache cabang di middleware (60 dtk) dilupakan, supaya pemindahan
+	// cabang / penonaktifan langsung berlaku.
+	middleware.LupakanCabangUser(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code:    fail.StatusCode.Code,
@@ -222,7 +256,10 @@ func (ctrl *AuthController) UpdateUser(c *fiber.Ctx) error {
 func (ctrl *AuthController) ToggleUserActive(c *fiber.Ctx) error {
 	id := c.Params("id")
 
-	resp, fail := ctrl.AuthService.ToggleUserActive(id)
+	resp, fail := ctrl.AuthService.ToggleUserActive(id, sesiDari(c))
+	// Cache cabang di middleware (60 dtk) dilupakan, supaya pemindahan
+	// cabang / penonaktifan langsung berlaku.
+	middleware.LupakanCabangUser(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code:    fail.StatusCode.Code,
@@ -273,7 +310,7 @@ func (ctrl *AuthController) ResetPassword(c *fiber.Ctx) error {
 		})
 	}
 
-	if fail := ctrl.AuthService.ResetPassword(id, req); fail != nil {
+	if fail := ctrl.AuthService.ResetPassword(id, req, sesiDari(c)); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code:    fail.StatusCode.Code,
 			Message: fail.StatusCode.Message,
@@ -290,13 +327,14 @@ func (ctrl *AuthController) ResetPassword(c *fiber.Ctx) error {
 func (ctrl *AuthController) DeleteUser(c *fiber.Ctx) error {
 	id := c.Params("id")
 
-	if fail := ctrl.AuthService.DeleteUser(id); fail != nil {
+	if fail := ctrl.AuthService.DeleteUser(id, sesiDari(c)); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code:    fail.StatusCode.Code,
 			Message: fail.StatusCode.Message,
 			Error:   fail.Message,
 		})
 	}
+	middleware.LupakanCabangUser(id)
 
 	return c.JSON(dto.ApiResponse{
 		Code:    fiber.StatusOK,
@@ -400,4 +438,19 @@ func (ctrl *AuthController) ConfirmPasswordResetOTP(c *fiber.Ctx) error {
 		})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Password berhasil di-reset. Silakan login."})
+}
+
+// sesiDari — klaim JWT pemanggil, atau nil kalau rute tidak melewati
+// middleware auth. Usecase menolak nil dengan 401.
+func sesiDari(c *fiber.Ctx) *dto.JWTClaims {
+	v, _ := c.Locals("session").(*dto.JWTClaims)
+	return v
+}
+
+// peranDari — role pemanggil, atau "" kalau rute tanpa auth.
+func peranDari(c *fiber.Ctx) string {
+	if v, ok := c.Locals("session").(*dto.JWTClaims); ok && v != nil {
+		return v.Role
+	}
+	return ""
 }

@@ -7,7 +7,10 @@ import "time"
 // (cash basis accounting) sebagai starting point sebelum aggregate
 // transaksi masuk/keluar bulan tersebut.
 type CashbookOpeningBalance struct {
-	ID        string    `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang pemilik (migration 000088). Diisi kode dari cabang
+	// aktif; NOT NULL.
+	BranchID  string    `gorm:"column:branch_id;type:varchar(36);not null" json:"branch_id"`
 	Year      int       `gorm:"type:int;not null" json:"year"`
 	Month     int       `gorm:"type:int;not null" json:"month"`
 	Balance   float64   `gorm:"type:decimal(15,2);not null" json:"balance"`

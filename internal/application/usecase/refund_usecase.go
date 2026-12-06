@@ -15,6 +15,9 @@ import (
 )
 
 type RefundService struct {
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang      string
 	Log         *zerolog.Logger
 	DB          *gorm.DB
 	Repo        *repository.RefundRepository
@@ -39,7 +42,27 @@ func (s *RefundService) Create(req dto.CreateRefundRequest, userID string) (*dto
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order not found"}
 	}
 
-	tx := s.DB.Begin()
+	// Temuan peninjau 5 Des 2026: dulu product_id dari body dipakai apa
+	// adanya lewat tx tanpa penyaring, jadi refund pesanan Bekasi bisa
+	// menambah stok produk cabang mana pun, berapa pun jumlahnya, tanpa
+	// jejak Pergerakan Stok, dan pesanan yang sudah di-refund bisa di-refund
+	// lagi. Sekarang: hanya pesanan selesai, hanya barang yang memang ada di
+	// pesanan itu, jumlah dibatasi yang terjual, dan setiap pengembalian
+	// tercatat sebagai movement reason='refund'.
+	if order.Status != "completed" {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Hanya pesanan selesai yang bisa di-refund"}
+	}
+	terjual := map[string]int{} // product_id|unit_type → qty di pesanan
+	for _, it := range order.Items {
+		if it.ProductID == "" || it.RedeemedWithPoints {
+			continue
+		}
+		ut := it.UnitType
+		if ut == "" {
+			ut = "individual"
+		}
+		terjual[it.ProductID+"|"+ut] += it.Quantity
+	}
 
 	refund := &entity.Refund{
 		ID:        uuid.New().String(),
@@ -49,32 +72,66 @@ func (s *RefundService) Create(req dto.CreateRefundRequest, userID string) (*dto
 		CreatedBy: userID,
 	}
 
+	type kembali struct {
+		productID, unitType string
+		qty, delta          int
+		harga               float64
+	}
+	var pulih []kembali
 	for _, item := range req.Items {
-		refundItem := entity.RefundItem{
+		ut := item.UnitType
+		if ut == "" {
+			ut = "individual"
+		}
+		kunci := item.ProductID + "|" + ut
+		if item.Quantity <= 0 || item.Quantity > terjual[kunci] {
+			return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest,
+				Message: "Barang " + item.Name + " tidak ada di pesanan ini atau jumlahnya melebihi yang terjual"}
+		}
+		terjual[kunci] -= item.Quantity
+		refund.Items = append(refund.Items, entity.RefundItem{
 			ID:           uuid.New().String(),
 			RefundID:     refund.ID,
 			ProductID:    item.ProductID,
 			Name:         item.Name,
 			Quantity:     item.Quantity,
-			UnitType:     item.UnitType,
+			UnitType:     ut,
 			UnitPrice:    item.UnitPrice,
 			RefundAmount: item.RefundAmount,
-		}
-		if refundItem.UnitType == "" {
-			refundItem.UnitType = "individual"
-		}
-		refund.Items = append(refund.Items, refundItem)
-
-		// Restore stock
-		stockDelta := item.Quantity
-		if item.UnitType == "box" {
-			product, err := s.ProductRepo.FindByID(item.ProductID)
-			if err == nil && product.QtyPerBox > 0 {
-				stockDelta = item.Quantity * product.QtyPerBox
+		})
+		delta := item.Quantity
+		if ut == "box" {
+			if p, err := s.ProductRepo.FindByID(item.ProductID); err == nil && p.QtyPerBox > 0 {
+				delta = item.Quantity * p.QtyPerBox
 			}
 		}
-		tx.Model(&entity.Product{}).Where("id = ?", item.ProductID).
-			Update("stock", gorm.Expr("stock + ?", stockDelta))
+		pulih = append(pulih, kembali{item.ProductID, ut, item.Quantity, delta, item.UnitPrice})
+	}
+
+	tx := s.DB.Begin()
+	for _, k := range pulih {
+		if err := tx.Model(&entity.Product{}).Where("id = ?", k.productID).
+			Update("stock", gorm.Expr("stock + ?", k.delta)).Error; err != nil {
+			tx.Rollback()
+			return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal mengembalikan stok"}
+		}
+		if err := tx.Create(&entity.StockMovement{
+			ID:        uuid.New().String(),
+			BranchID:  order.BranchID,
+			ProductID: k.productID,
+			Type:      "in",
+			Quantity:  k.delta,
+			UnitType:  k.unitType,
+			UnitPrice: k.harga,
+			Location:  TempatProduk(tx, k.productID),
+			Reason:    "refund",
+			Note:      "Refund (Order #" + order.ID + ")",
+			CreatedBy: userID,
+			CreatedAt: time.Now(),
+		}).Error; err != nil {
+			tx.Rollback()
+			return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal mencatat pergerakan stok"}
+		}
 	}
 
 	if err := tx.Create(refund).Error; err != nil {
@@ -83,11 +140,23 @@ func (s *RefundService) Create(req dto.CreateRefundRequest, userID string) (*dto
 		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to create refund"}
 	}
 
-	// Mark order as refunded
-	order.Status = "refunded"
-	tx.Save(order)
+	// Update parsial dalam tx yang sama, bukan tx.Save(order): order masih
+	// membawa Items/Payments hasil Preload, dan Save akan meng-upsert ulang
+	// semuanya (lihat CLAUDE.md "GORM Save + HasMany dalam TX").
+	res := tx.Model(&entity.Order{}).Where("id = ? AND status = ?", order.ID, "completed").
+		Update("status", "refunded")
+	if res.Error != nil {
+		tx.Rollback()
+		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to create refund"}
+	}
+	if res.RowsAffected == 0 { // refund lain untuk pesanan ini keburu masuk
+		tx.Rollback()
+		return nil, &dto.ApiError{StatusCode: fiber.ErrConflict, Message: "Pesanan ini sudah di-refund"}
+	}
 
-	tx.Commit()
+	if err := tx.Commit().Error; err != nil {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to create refund"}
+	}
 	resp := s.toResponse(refund)
 	return &resp, nil
 }

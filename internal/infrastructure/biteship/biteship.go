@@ -50,12 +50,30 @@ type Client struct {
 	http          *http.Client
 }
 
+// ErrAsalBelumLengkap — kunci Biteship ada, tapi area/kode pos asal toko
+// kosong (panel toko online → Pengaturan → Info Toko → Biteship Area ID).
+var ErrAsalBelumLengkap = fmt.Errorf("titik asal toko belum lengkap (area id / kode pos jemput kosong)")
+
+// SemuaKurir — seluruh kode kurir di katalog Biteship (GET /v1/couriers,
+// diambil 6 Des 2026). Selalu dipakai sejak BITESHIP_COURIERS dihapus.
+//
+// Aman meminta semuanya: Biteship sendiri hanya menjawab kurir yang
+// TERPASANG di dasbor akun (Integrasi → Kurir). Diuji 6 Des 2026 dengan akun
+// paket Starter (Gojek, Grab, JNE terpasang): meminta 22 kurir menghasilkan
+// persis layanan ketiga kurir itu, dalam < 1 detik. Jadi dasbor Biteship yang
+// menentukan kurir mana yang tampil; memasang atau melepas kurir di sana
+// langsung terasa tanpa ubah .env atau deploy.
+//
+// Daftar statis, bukan diambil saat jalan: kurir yang baru masuk katalog
+// Biteship baru ikut setelah ditambahkan di sini.
+const SemuaKurir = "gojek,grab,deliveree,jne,tiki,ninja,lion,sicepat,sentralcargo,jnt,idexpress,rpx,wahana,pos,tlx,jntcargo,anteraja,sap,paxel,borzo,lalamove,dash_express"
+
 func NewClient(apiKey, originArea, originPostal, couriers string, flatBase int) *Client {
 	if flatBase <= 0 {
 		flatBase = 15000
 	}
 	if couriers == "" {
-		couriers = "jne,jnt,sicepat,anteraja"
+		couriers = SemuaKurir
 	}
 	return &Client{
 		APIKey:       apiKey,
@@ -196,6 +214,15 @@ type RateRequest struct {
 // (untuk instant courier). Prioritas: area_id > postal_code > coordinates.
 func (c *Client) GetRates(req RateRequest) ([]Rate, error) {
 	if !c.IsConfigured() {
+		// Tarif cadangan HANYA saat kunci Biteship memang tidak ada (lokal /
+		// pengembangan). Kalau kunci ada tapi titik asal toko belum lengkap
+		// (6 Des 2026: toko Bekasi belum punya alamat jemput setelah toko
+		// rumah digabung), tarif cadangan berarti menawarkan JNE/J&T/SiCepat
+		// berharga rata yang tidak bisa dipesan, dan customer membayar ongkir
+		// karangan. Gagal terang-terangan jauh lebih baik.
+		if c.APIKey != "" {
+			return nil, ErrAsalBelumLengkap
+		}
 		return c.stubRates(req.TotalWeightGrams), nil
 	}
 
@@ -772,4 +799,77 @@ func (c *Client) VerifyWebhookToken(token string) bool {
 	}
 	// hmac.Equal = perbandingan waktu-tetap; cegah penebakan lewat selisih waktu.
 	return hmac.Equal([]byte(c.WebhookSecret), []byte(token))
+}
+
+// ─── Label pengiriman resmi (Shipping Label API, 6 Des 2026) ───────────────
+//
+// GET /v1/orders/:id/shipping_labels → PDF siap cetak berisi logo kurir,
+// barcode resi, kode routing, penerima, dan pengirim. Lebih lengkap daripada
+// label buatan kita (barcode + routing code dipakai hub kurir saat sortir).
+//
+// Butuh paket Biteship "Grow" ke atas. Di paket lain API menjawab 422
+// (kode 42200002) — label tetap bisa diunduh manual dari dasbor Biteship.
+
+var (
+	// ErrLabelPaket — paket Biteship belum mencakup Shipping Label API.
+	ErrLabelPaket = fmt.Errorf("paket Biteship belum mencakup label otomatis")
+	// ErrLabelSedangDibuat — Biteship masih membuat PDF-nya (503).
+	ErrLabelSedangDibuat = fmt.Errorf("label sedang dibuat Biteship")
+	// ErrLabelOrderTakAda — id order Biteship tidak dikenal (400 / 40002057).
+	ErrLabelOrderTakAda = fmt.Errorf("order tidak ditemukan di Biteship")
+)
+
+// GetShippingLabel mengembalikan URL PDF label 10×15 cm. Pengaturannya
+// dikirim eksplisit (bukan ikut bawaan dasbor) supaya isinya sejalan dengan
+// label toko: tanpa ongkir, tanpa nilai asuransi, tanpa daftar barang (harga
+// dan isi paket di luar kemasan mengundang risiko saat berpindah tangan), dan
+// nama penerima TIDAK disensor (kurir butuh nama lengkap saat mengantar).
+func (c *Client) GetShippingLabel(biteshipOrderID string) (string, error) {
+	if !c.IsConfigured() {
+		return "", fmt.Errorf("biteship not configured")
+	}
+	q := url.Values{}
+	q.Set("paper_size", "10x15cm")
+	q.Set("shipping_fee_shown", "false")
+	q.Set("insurance_fee_shown", "false")
+	q.Set("items_shown", "false")
+	q.Set("censor_receiver_name", "false")
+	httpReq, err := http.NewRequest("GET",
+		"https://api.biteship.com/v1/orders/"+url.PathEscape(biteshipOrderID)+"/shipping_labels?"+q.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	httpReq.Header.Set("Authorization", c.APIKey)
+	resp, err := c.http.Do(httpReq)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	var raw struct {
+		Success       bool   `json:"success"`
+		Code          int    `json:"code"`
+		Error         string `json:"error"`
+		Message       string `json:"message"`
+		ShippingLabel struct {
+			FileURL string `json:"file_url"`
+		} `json:"shipping_label"`
+	}
+	_ = json.Unmarshal(body, &raw)
+
+	switch {
+	case resp.StatusCode == http.StatusUnprocessableEntity || raw.Code == 42200002:
+		return "", ErrLabelPaket
+	case resp.StatusCode == http.StatusServiceUnavailable || raw.Code == 50300000:
+		return "", ErrLabelSedangDibuat
+	case raw.Code == 40002057:
+		return "", ErrLabelOrderTakAda
+	case resp.StatusCode >= 400:
+		return "", fmt.Errorf("biteship shipping label (%d): %s", resp.StatusCode, string(body))
+	}
+	if raw.ShippingLabel.FileURL == "" {
+		return "", fmt.Errorf("biteship shipping label: file_url kosong")
+	}
+	return raw.ShippingLabel.FileURL, nil
 }

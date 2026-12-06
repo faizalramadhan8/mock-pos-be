@@ -14,8 +14,11 @@ import (
 )
 
 type CategoryService struct {
-	Log  *zerolog.Logger
-	Repo *repository.CategoryRepository
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang string
+	Log    *zerolog.Logger
+	Repo   *repository.CategoryRepository
 }
 
 func NewCategoryService(ctx context.Context, db *gorm.DB) *CategoryService {
@@ -48,11 +51,13 @@ func (s *CategoryService) GetAll() ([]dto.CategoryResponse, *dto.ApiError) {
 
 func (s *CategoryService) Create(req dto.CreateCategoryRequest) (*dto.CategoryResponse, *dto.ApiError) {
 	cat := &entity.Category{
-		ID:     uuid.New().String(),
-		Name:   req.Name,
-		NameID: req.NameID,
-		Icon:   req.Icon,
-		Color:  req.Color,
+		ID: uuid.New().String(),
+		// Per cabang sejak 000087 (NOT NULL): cabang aktif, eksplisit.
+		BranchID: s.Cabang,
+		Name:     req.Name,
+		NameID:   req.NameID,
+		Icon:     req.Icon,
+		Color:    req.Color,
 	}
 
 	if err := s.Repo.Create(cat); err != nil {
@@ -103,6 +108,11 @@ func (s *CategoryService) Update(id string, req dto.UpdateCategoryRequest) (*dto
 }
 
 func (s *CategoryService) Delete(id string) *dto.ApiError {
+	// Dimuat dulu lewat repository tersaring cabang: id cabang lain
+	// dijawab "tidak ditemukan", bukan "berhasil" tanpa menghapus apa pun.
+	if _, err := s.Repo.FindByID(id); err != nil {
+		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Kategori tidak ditemukan"}
+	}
 	if err := s.Repo.Delete(id); err != nil {
 		s.Log.Error().Err(err).Msg("Failed to delete category")
 		return &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to delete category"}

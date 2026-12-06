@@ -2,6 +2,8 @@ package router
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/application/usecase"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/delivery/http/handler"
 	"github.com/gofiber/fiber/v2"
@@ -10,6 +12,11 @@ import (
 func UseRouter(ctx context.Context, r fiber.Router) {
 
 	prefix := r.Group("/api/v1")
+
+	// Setiap permintaan ber-token memeriksa akun ke database (aktif, belum
+	// dicabut, role terkini). Lihat middleware.periksaAkun.
+	middleware.PasangDBSesi(dbCabang(ctx))
+	usecase.LupakanSesiAkun = middleware.LupakanCabangUser
 
 	// Sitemap — mounted di root supaya bisa di-proxy dari nginx sebagai
 	// /shop/sitemap.xml. Bukan di /api/v1 supaya URL bersih untuk crawler.
@@ -66,6 +73,10 @@ func UseRouter(ctx context.Context, r fiber.Router) {
 
 	// Capital Injections (Setoran Modal Owner — IN ke kas di luar penjualan)
 	UseCapitalRouter(ctx, prefix)
+
+	// Cabang (Tahap 1 multi-cabang, 2 Des 2026) — identitas cabang + data
+	// publik untuk landing page tbksanti.id.
+	UseBranchRouter(ctx, prefix)
 
 	// E-commerce Admin (Bu Santi 20 Jul 2026) — panel manage produk online,
 	// order online, dst. Terpisah scope dari POS staff.

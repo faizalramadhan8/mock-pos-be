@@ -56,6 +56,20 @@ func (ctrl *UploadController) UploadImage(c *fiber.Ctx) error {
 
 	// Determine upload directory based on type query param
 	uploadType := c.Query("type", "products")
+	// Customer toko online hanya boleh mengunggah bukti transfer; foto
+	// cabang hanya superadmin. Dulu semua role boleh semua jenis, jadi
+	// customer bisa mengisi storage/products dengan berkas sembarang.
+	role := ""
+	if s, ok := c.Locals("session").(*dto.JWTClaims); ok && s != nil {
+		role = s.Role
+	}
+	if (role == "user" && uploadType != "payment-proof") ||
+		(uploadType == "branch-photo" && role != "superadmin") {
+		return c.Status(fiber.StatusForbidden).JSON(dto.ApiResponse{
+			Code:    fiber.StatusForbidden,
+			Message: "Jenis unggahan ini tidak diizinkan untuk akun Anda",
+		})
+	}
 	var uploadDir string
 	switch uploadType {
 	case "products":
@@ -64,6 +78,8 @@ func (ctrl *UploadController) UploadImage(c *fiber.Ctx) error {
 		uploadDir = "storage/payment-proof"
 	case "store-logo":
 		uploadDir = "storage/store-logo"
+	case "branch-photo":
+		uploadDir = "storage/branch-photo"
 	default:
 		uploadDir = "storage/uploads"
 	}

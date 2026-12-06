@@ -60,9 +60,12 @@ func computeEcomLinePrice(db *gorm.DB, p *entity.Product, qty int) ecomLinePrice
 		return plain
 	}
 
+	// Tier DIHAPUS PERMANEN (tabelnya tidak punya deleted_at). Sampai 2 Des
+	// 2026 query ini menyaring `deleted_at IS NULL`, jadi selalu galat dan
+	// jatuh ke harga normal: harga grosir online tidak pernah tertagih.
 	var tiers []entity.ProductPriceTier
 	if err := db.Where(
-		"product_id = ? AND deleted_at IS NULL AND target_type = 'all_customers'", p.ID,
+		"product_id = ? AND target_type = 'all_customers'", p.ID,
 	).Find(&tiers).Error; err != nil {
 		return plain
 	}

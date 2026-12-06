@@ -15,7 +15,7 @@ func UseRedeemableRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewRedeemableItemController(ctx)
 
-	items := r.Group("/redeemable-items", auth.AllowAll())
+	items := r.Group("/redeemable-items", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	// GET: kasir + admin bisa lihat (untuk POS browse + admin manage)
 	items.Get("/", ctrl.GetAll)
 	items.Get("/active", ctrl.GetActive)

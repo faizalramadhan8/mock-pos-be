@@ -116,7 +116,7 @@ func (s *EcomAdminStatsService) GetDashboard() (*dto.EcomAdminDashboard, *dto.Ap
 		// Sengaja tetap 'home': peringatan stok tipis di panel ini soal rak
 		// yang dikelola dari sini. Stok Bekasi punya peringatannya sendiri di
 		// POS, dan menggabungkannya membuat dua peringatan untuk satu rak.
-		Where("location = 'home' AND deleted_at IS NULL AND is_active = 1 AND ecom_is_available = 1 AND stock > 0 AND stock <= 5").
+		Where("location = 'store' AND online_only = 1 AND deleted_at IS NULL AND is_active = 1 AND ecom_is_available = 1 AND stock > 0 AND stock <= 5").
 		Count(&lowStockCount)
 	dash.LowStockCount = int(lowStockCount)
 
@@ -130,7 +130,7 @@ func (s *EcomAdminStatsService) GetLowStock(limit int) ([]dto.EcomLowStockItem, 
 	}
 	var products []entity.Product
 	if err := s.DB.
-		Where("location = 'home' AND deleted_at IS NULL AND is_active = 1 AND ecom_is_available = 1 AND stock > 0 AND stock <= 5").
+		Where("location = 'store' AND online_only = 1 AND deleted_at IS NULL AND is_active = 1 AND ecom_is_available = 1 AND stock > 0 AND stock <= 5").
 		Order("stock ASC").Limit(limit).Find(&products).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal ambil low stock"}
 	}

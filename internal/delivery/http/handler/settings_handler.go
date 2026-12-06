@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
 	"github.com/faizalramadhan/pos-be/internal/application/usecase"
@@ -27,7 +28,7 @@ func NewSettingsController(ctx context.Context) *SettingsController {
 }
 
 func (ctrl *SettingsController) Get(c *fiber.Ctx) error {
-	settings, fail := ctrl.Service.Get()
+	settings, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).UntukPeran(peranDari(c)).Get()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -40,7 +41,7 @@ func (ctrl *SettingsController) Update(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(dto.ApiResponse{Code: fiber.ErrUnprocessableEntity.Code, Message: fiber.ErrUnprocessableEntity.Message, Error: err.Error()})
 	}
 
-	resp, fail := ctrl.Service.Update(req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).UntukPeran(peranDari(c)).Update(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -56,7 +57,7 @@ func (ctrl *SettingsController) AddBankAccount(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.AddBankAccount(req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).UntukPeran(peranDari(c)).AddBankAccount(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -65,7 +66,7 @@ func (ctrl *SettingsController) AddBankAccount(c *fiber.Ctx) error {
 
 func (ctrl *SettingsController) DeleteBankAccount(c *fiber.Ctx) error {
 	id := c.Params("id")
-	resp, fail := ctrl.Service.DeleteBankAccount(id)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).UntukPeran(peranDari(c)).DeleteBankAccount(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

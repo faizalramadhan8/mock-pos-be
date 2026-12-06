@@ -55,6 +55,10 @@ func (ctrl *EcomCheckoutController) ValidateVoucher(c *fiber.Ctx) error {
 	// kodenya dipakai — kalau dihitung dari seluruh keranjang, voucher rumah
 	// bisa lolos syarat minimum berkat barang Bekasi.
 	loc := usecase.TempatSah(req.Location)
+	// Alamat cabang memaksa tokonya: voucher toko lain tidak bisa dipakai.
+	if paksa := tokoAlamat(ctrl.Checkout.DB, c); paksa != "" {
+		loc = paksa
+	}
 	subtotal, ferr := ctrl.Checkout.CartSubtotal(claims.ID, req.SelectedItemIDs, loc)
 	if ferr != nil {
 		return c.Status(ferr.StatusCode.Code).JSON(dto.ApiResponse{
@@ -91,7 +95,7 @@ func (ctrl *EcomCheckoutController) ShippingRates(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Shipping.GetRates(claims.ID, req)
+	resp, fail := ctrl.Shipping.UntukToko(tokoAlamat(ctrl.Checkout.DB, c)).GetRates(claims.ID, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -107,7 +111,7 @@ func (ctrl *EcomCheckoutController) CreateOrder(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Checkout.CreateOrder(claims.ID, claims.Email, claims.Phone, claims.Fullname, req)
+	resp, fail := ctrl.Checkout.UntukToko(tokoAlamat(ctrl.Checkout.DB, c)).CreateOrder(claims.ID, claims.Email, claims.Phone, claims.Fullname, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

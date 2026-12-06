@@ -15,7 +15,7 @@ func UseProductRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewProductController(ctx)
 
-	products := r.Group("/products", auth.AllowAll())
+	products := r.Group("/products", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	products.Get("/", ctrl.GetAll)
 	products.Get("/low-stock", ctrl.GetLowStock)
 	products.Get("/next-sku", ctrl.NextSKU)
@@ -24,7 +24,10 @@ func UseProductRouter(ctx context.Context, r fiber.Router) {
 	products.Get("/:id", ctrl.GetByID)
 	products.Post("/", auth.AllowInventoryWrite(), ctrl.Create)
 	products.Put("/:id", auth.AllowInventoryWrite(), ctrl.Update)
-	products.Patch("/:id/stock", auth.AllowInventoryWrite(), ctrl.AdjustStock)
+	// PATCH /:id/stock (ubah stok dengan delta) DIHAPUS 5 Des 2026: tanpa
+	// alasan, tanpa batas bawah, tanpa jejak Pergerakan Stok, dan tidak
+	// dipakai FE mana pun. Ubah stok lewat POST /inventory/products/:id/
+	// adjust-stock (Sesuaikan Stok), lihat CLAUDE.md "GORM Save + kolom atomic".
 	products.Patch("/:id/toggle-active", auth.AllowAdmins(), ctrl.ToggleActive)
 	products.Patch("/:id/redeemable", auth.AllowAdmins(), ctrl.SetRedeemable)
 	// Price tier CRUD — admin only. Walk-in customer tidak terdampak;
@@ -42,7 +45,7 @@ func UseCategoryRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewCategoryController(ctx)
 
-	categories := r.Group("/categories", auth.AllowAll())
+	categories := r.Group("/categories", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	categories.Get("/", ctrl.GetAll)
 	categories.Post("/", auth.AllowAdmins(), ctrl.Create)
 	categories.Put("/:id", auth.AllowAdmins(), ctrl.Update)
@@ -54,7 +57,7 @@ func UseSupplierRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewSupplierController(ctx)
 
-	suppliers := r.Group("/suppliers", auth.AllowAll())
+	suppliers := r.Group("/suppliers", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	suppliers.Get("/", ctrl.GetAll)
 	suppliers.Get("/:id", ctrl.GetByID)
 	suppliers.Post("/", auth.AllowInventoryWrite(), ctrl.Create)

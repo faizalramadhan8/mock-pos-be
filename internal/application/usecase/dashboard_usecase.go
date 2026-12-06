@@ -12,10 +12,19 @@ import (
 )
 
 type DashboardService struct {
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang      string
 	Log         *zerolog.Logger
 	OrderRepo   *repository.OrderRepository
 	ProductRepo *repository.ProductRepository
 	BatchRepo   *repository.StockBatchRepository
+	// Service lengkap untuk membentuk respons. Dulu dibangun setengah jadi
+	// di dalam GetDashboard (&ProductService{Log, Repo}) tanpa TierRepo/DB,
+	// padahal toResponse memakainya — panic menunggu produk bertier atau
+	// pesanan bermember muncul di Beranda (ditemukan 5 Des 2026).
+	Produk  *ProductService
+	Pesanan *OrderService
 }
 
 func NewDashboardService(ctx context.Context, db *gorm.DB) *DashboardService {
@@ -25,6 +34,8 @@ func NewDashboardService(ctx context.Context, db *gorm.DB) *DashboardService {
 		OrderRepo:   repository.NewOrderRepository(ctx, db),
 		ProductRepo: repository.NewProductRepository(ctx, db),
 		BatchRepo:   repository.NewStockBatchRepository(ctx, db),
+		Produk:      NewProductService(ctx, db),
+		Pesanan:     NewOrderService(ctx, db),
 	}
 }
 
@@ -49,7 +60,7 @@ func (s *DashboardService) GetDashboard(role string) (*dto.DashboardResponse, *d
 	resp.LowStockCount = int64(len(lowStockProducts))
 
 	// Low stock items (up to 5)
-	productService := &ProductService{Log: s.Log, Repo: s.ProductRepo}
+	productService := s.Produk
 	for i, p := range lowStockProducts {
 		if i >= 5 {
 			break
@@ -59,7 +70,7 @@ func (s *DashboardService) GetDashboard(role string) (*dto.DashboardResponse, *d
 
 	// Recent orders (up to 4) — "" = semua sumber, toko + online.
 	orders, _, _ := s.OrderRepo.FindAll("", "", 4, 0)
-	orderService := &OrderService{Log: s.Log, Repo: s.OrderRepo}
+	orderService := s.Pesanan
 	for _, o := range orders {
 		resp.RecentOrders = append(resp.RecentOrders, orderService.toResponse(&o))
 	}

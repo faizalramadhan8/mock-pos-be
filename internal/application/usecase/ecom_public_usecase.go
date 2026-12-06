@@ -226,7 +226,7 @@ func (s *EcomPublicService) GetProduct(id string) (*dto.EcomProductDetail, *dto.
 
 	// Load tier grosir (target 'all_customers' saja untuk public storefront).
 	var tiers []entity.ProductPriceTier
-	tierErr := s.DB.Where("product_id = ? AND deleted_at IS NULL AND target_type = 'all_customers'", id).
+	tierErr := s.DB.Where("product_id = ? AND target_type = 'all_customers'", id).
 		Order("min_qty ASC").Find(&tiers).Error
 	if tierErr == nil {
 		now := time.Now()

@@ -1,0 +1,16 @@
+-- DROP CHECK butuh MySQL 8.0.19+.
+ALTER TABLE bank_accounts DROP CHECK chk_bank_accounts_branch;
+ALTER TABLE capital_injections DROP CHECK chk_capital_injections_branch;
+ALTER TABLE cash_sessions DROP CHECK chk_cash_sessions_branch;
+ALTER TABLE cashbook_opening_balances DROP CHECK chk_cashbook_opening_balances_branch;
+ALTER TABLE categories DROP CHECK chk_categories_branch;
+ALTER TABLE ecom_vouchers DROP CHECK chk_ecom_vouchers_branch;
+ALTER TABLE expenses DROP CHECK chk_expenses_branch;
+ALTER TABLE members DROP CHECK chk_members_branch;
+ALTER TABLE orders DROP CHECK chk_orders_branch;
+ALTER TABLE products DROP CHECK chk_products_branch;
+ALTER TABLE purchase_invoices DROP CHECK chk_purchase_invoices_branch;
+ALTER TABLE redeemable_items DROP CHECK chk_redeemable_items_branch;
+ALTER TABLE stock_movements DROP CHECK chk_stock_movements_branch;
+ALTER TABLE suppliers DROP CHECK chk_suppliers_branch;
+ALTER TABLE users DROP CHECK chk_users_branch;

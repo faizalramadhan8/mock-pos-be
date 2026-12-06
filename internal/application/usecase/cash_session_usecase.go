@@ -16,8 +16,11 @@ import (
 )
 
 type CashSessionService struct {
-	Log  *zerolog.Logger
-	Repo *repository.CashSessionRepository
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang string
+	Log    *zerolog.Logger
+	Repo   *repository.CashSessionRepository
 }
 
 func NewCashSessionService(ctx context.Context, db *gorm.DB) *CashSessionService {
@@ -52,7 +55,9 @@ func (s *CashSessionService) GetOpen() (*dto.CashSessionResponse, *dto.ApiError)
 
 func (s *CashSessionService) Open(req dto.OpenCashSessionRequest) (*dto.CashSessionResponse, *dto.ApiError) {
 	session := &entity.CashSession{
-		ID:          uuid.New().String(),
+		ID: uuid.New().String(),
+		// Sesi kas per cabang: laci Bekasi dan laci cabang lain terpisah.
+		BranchID:    s.Cabang,
 		Date:        util.ParseDateOnly(req.Date),
 		OpeningCash: req.OpeningCash,
 		OpenedBy:    req.OpenedBy,

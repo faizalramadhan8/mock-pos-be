@@ -8,10 +8,49 @@ import (
 
 type ProductRepository struct {
 	DB *gorm.DB
+	// Cabang — terisi untuk salinan dari DiCabang. DB salinan itu sudah
+	// tersaring `products.branch_id`, jadi FindByID/Update/Delete untuk
+	// produk cabang lain otomatis tidak menemukan apa-apa.
+	Cabang string
+	// SemuaJenis — ikut melihat produk khusus online (lihat DenganOnline).
+	SemuaJenis bool
 }
 
 func NewProductRepository(ctx context.Context, db *gorm.DB) *ProductRepository {
 	return &ProductRepository{DB: db}
+}
+
+// DiCabang — salinan repository yang hanya melihat produk satu cabang.
+// Titik masuk WAJIB untuk semua jalur POS (lihat repository/cabang.go).
+func (r *ProductRepository) DiCabang(cabangID string) *ProductRepository {
+	return &ProductRepository{DB: diCabang(r.DB, "products", cabangID), Cabang: cabangID, SemuaJenis: r.SemuaJenis}
+}
+
+// DenganOnline — salinan yang JUGA melihat produk khusus online. Hanya
+// untuk panel toko online; jalur kasir tidak boleh memakainya.
+func (r *ProductRepository) DenganOnline() *ProductRepository {
+	c := *r
+	c.SemuaJenis = true
+	return &c
+}
+
+// sembunyikanOnline — repository bercabang (jalur kasir) tidak melihat
+// produk khusus online: tidak di daftar, pencarian, stok tipis, maupun
+// FindByID, jadi transaksi kasir yang menyebut id-nya ditolak "not found".
+func (r *ProductRepository) sembunyikanOnline() bool { return r.Cabang != "" && !r.SemuaJenis }
+
+// katalog — basis query daftar produk. Salinan DiCabang: cabang itu saja.
+// Repository tanpa cabang (cron, jalur lama) tetap memakai aturan lama
+// `location = 'store'` supaya produk toko rumah tidak ikut; jalur itu
+// dipindah ke DiCabang satu per satu.
+func (r *ProductRepository) katalog() *gorm.DB {
+	if r.Cabang != "" {
+		if r.sembunyikanOnline() {
+			return r.DB.Model(&entity.Product{}).Where("products.online_only = 0")
+		}
+		return r.DB.Model(&entity.Product{})
+	}
+	return r.DB.Model(&entity.Product{}).Where("location = ?", "store")
 }
 
 func (r *ProductRepository) FindAll(search, categoryID, supplierID string, limit, offset int) ([]entity.Product, int64, error) {
@@ -21,7 +60,7 @@ func (r *ProductRepository) FindAll(search, categoryID, supplierID string, limit
 	// Katalog POS = produk Bekasi saja. Produk toko rumah dikelola dari
 	// panel rumah dan TIDAK boleh terlihat di sini — kasir tidak boleh bisa
 	// menjual barang yang fisiknya ada di rumah.
-	query := r.DB.Model(&entity.Product{}).Where("location = ?", "store")
+	query := r.katalog()
 	if search != "" {
 		query = query.Where("name LIKE ? OR name_id LIKE ? OR sku LIKE ?", "%"+search+"%", "%"+search+"%", "%"+search+"%")
 	}
@@ -41,15 +80,19 @@ func (r *ProductRepository) FindAll(search, categoryID, supplierID string, limit
 
 func (r *ProductRepository) FindByID(id string) (*entity.Product, error) {
 	var product entity.Product
-	if err := r.DB.Preload("Category").Preload("Supplier").Where("id = ?", id).First(&product).Error; err != nil {
+	q := r.DB.Preload("Category").Preload("Supplier").Where("id = ?", id)
+	if r.sembunyikanOnline() {
+		q = q.Where("products.online_only = 0")
+	}
+	if err := q.First(&product).Error; err != nil {
 		return nil, err
 	}
 	return &product, nil
 }
 
-// FindBySKU — SENGAJA tidak menyaring tempat: SKU unik lintas katalog, dan
-// pemeriksaan duplikat harus melihat semuanya. Yang menyaring tempat adalah
-// pemanggilnya (mis. scan barcode kasir lewat daftar produk POS).
+// FindBySKU — sejak migration 000087 SKU unik PER CABANG, jadi pencarian
+// SKU hanya bermakna lewat DiCabang. Tanpa cabang, yang ditemukan bisa
+// produk cabang mana saja.
 func (r *ProductRepository) FindBySKU(sku string) (*entity.Product, error) {
 	var product entity.Product
 	if err := r.DB.Preload("Category").Preload("Supplier").Where("sku = ?", sku).First(&product).Error; err != nil {
@@ -62,8 +105,8 @@ func (r *ProductRepository) FindLowStock() ([]entity.Product, error) {
 	var products []entity.Product
 	// Peringatan stok menipis di Beranda POS — rak Bekasi saja. Produk rumah
 	// ikut di sini akan memunculkan alarm untuk tumpukan yang salah.
-	if err := r.DB.Preload("Category").Preload("Supplier").
-		Where("stock <= min_stock AND is_active = 1 AND location = ?", "store").Find(&products).Error; err != nil {
+	if err := r.katalog().Preload("Category").Preload("Supplier").
+		Where("stock <= min_stock AND is_active = 1").Find(&products).Error; err != nil {
 		return nil, err
 	}
 	return products, nil
@@ -103,7 +146,10 @@ func (r *ProductRepository) Update(product *entity.Product) error {
 	// online checkout, Save() akan menulis balik stok rumah yang sudah
 	// dipotong. Insidennya akan terlihat identik dengan Sunbay 26 Jul 2026,
 	// cuma di rak yang berbeda.
-	return r.DB.Omit("stock", "stock_ecom", "created_at").Save(product).Error
+	// branch_id (Tahap 2a): cabang produk tidak pernah berubah lewat Edit
+	// Produk, sama seperti `location`. Form yang dibangun tanpa kolom itu
+	// tidak boleh mengosongkannya.
+	return r.DB.Select("*").Omit("stock", "stock_ecom", "created_at", "branch_id").Save(product).Error
 }
 
 func (r *ProductRepository) AdjustStock(id string, delta int) error {
@@ -113,13 +159,15 @@ func (r *ProductRepository) AdjustStock(id string, delta int) error {
 
 func (r *ProductRepository) CountActive() (int64, error) {
 	var count int64
-	err := r.DB.Model(&entity.Product{}).Where("is_active = 1 AND location = ?", "store").Count(&count).Error
+	err := r.katalog().Where("is_active = 1").Count(&count).Error
 	return count, err
 }
 
+// ExistsBySKU — lewat DiCabang: SKU unik per cabang (migration 000087).
+// Unscoped: indeks unik ikut menghitung produk yang sudah dihapus.
 func (r *ProductRepository) ExistsBySKU(sku string) (bool, error) {
 	var count int64
-	err := r.DB.Model(&entity.Product{}).Where("sku = ?", sku).Count(&count).Error
+	err := r.DB.Unscoped().Model(&entity.Product{}).Where("sku = ?", sku).Count(&count).Error
 	return count > 0, err
 }
 

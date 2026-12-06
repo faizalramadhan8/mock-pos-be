@@ -42,7 +42,17 @@ func NewEcomPublicController(ctx context.Context) *EcomPublicController {
 func (ctrl *EcomPublicController) PublicSettings(c *fiber.Ctx) error {
 	// ?location=home|store — storefront melayani dua toko. Tanpa parameter
 	// tetap rumah, jadi halaman lama yang belum mengirimnya tidak berubah.
-	s, fail := ctrl.SettingsSvc.Get(c.Query("location"))
+	// Alamat cabang memaksa tokonya: WA, banner, tampilan beranda, warna,
+	// mode pembayaran, dan REKENING semuanya milik toko alamat itu (Tahap 3).
+	// Di domain utama tetap ?location (kosong = rumah, perilaku lama).
+	tokoLoc := c.Query("location")
+	if paksa, cab := usecase.TokoDariHost(ctrl.DB, c.Hostname()); cab {
+		if paksa == usecase.TokoTidakAda {
+			return c.Status(fiber.StatusNotFound).JSON(dto.ApiResponse{Code: fiber.StatusNotFound, Message: "Cabang ini belum punya toko online"})
+		}
+		tokoLoc = paksa
+	}
+	s, fail := ctrl.SettingsSvc.Get(tokoLoc)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.Message})
 	}
@@ -65,7 +75,13 @@ func (ctrl *EcomPublicController) PublicSettings(c *fiber.Ctx) error {
 	// pembukuan yang sengaja dipisah tercampur lagi di langkah pertama.
 	bankAccounts := []fiber.Map{}
 	var accounts []entity.BankAccount
-	if err := ctrl.DB.Where("location = ?", "home").Order("created_at ASC").Find(&accounts).Error; err == nil {
+	// Rekening milik toko yang dilayani, bukan selalu rumah (Tahap 3).
+	// Lewat branch_id cabang pemilik toko, bukan kolom location: cabang baru
+	// (tanpa legacy_location) menyimpan rekeningnya dengan location 'store',
+	// sehingga penyaring location menampilkan rekening cabang itu di toko
+	// Bekasi (temuan peninjau 5 Des 2026).
+	if err := ctrl.DB.Where("branch_id = (SELECT id FROM branches WHERE legacy_location = ? LIMIT 1)", usecase.TempatSah(tokoLoc)).
+		Order("created_at ASC").Find(&accounts).Error; err == nil {
 		for _, a := range accounts {
 			bankAccounts = append(bankAccounts, fiber.Map{
 				"bank_name":      a.BankName,
@@ -114,7 +130,17 @@ func (ctrl *EcomPublicController) PublicSettings(c *fiber.Ctx) error {
 func (ctrl *EcomPublicController) ListCategories(c *fiber.Ctx) error {
 	// ?location=home|store — kosong berarti hitung lintas toko. Beranda
 	// mengirimnya kosong; halaman toko mengirimkan tokonya.
-	items, fail := ctrl.Service.ListCategories(c.Query("location"))
+	loc := c.Query("location")
+	if paksa, cab := usecase.TokoDariHost(ctrl.DB, c.Hostname()); cab {
+		// Alamat cabang memaksa tokonya. "-" (cabang tanpa toko online)
+		// WAJIB berhenti di sini: TempatSah() mengubah nilai asing jadi
+		// "home", jadi meneruskannya akan menampilkan toko rumah.
+		if paksa == usecase.TokoTidakAda {
+			return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "successfully", Body: []dto.EcomCategoryResponse{}})
+		}
+		loc = paksa
+	}
+	items, fail := ctrl.Service.ListCategories(loc)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message,
@@ -146,6 +172,12 @@ func (ctrl *EcomPublicController) ListProducts(c *fiber.Ctx) error {
 		// mengembalikan storefront ke perilaku satu toko.
 		Location: strings.TrimSpace(c.Query("location")),
 	}
+	if paksa, cab := usecase.TokoDariHost(ctrl.DB, c.Hostname()); cab {
+		if paksa == usecase.TokoTidakAda {
+			return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "successfully", Body: dto.EcomProductListResponse{Items: []dto.EcomProductListItem{}}})
+		}
+		filter.Location = paksa
+	}
 
 	resp, fail := ctrl.Service.ListProductsFiltered(category, search, sort, cursor, limit, filter)
 	if fail != nil {
@@ -164,6 +196,10 @@ func (ctrl *EcomPublicController) GetProduct(c *fiber.Ctx) error {
 			Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message,
 		})
 	}
+	// Barang toko lain di alamat cabang = tidak ada di toko ini.
+	if paksa, cab := usecase.TokoDariHost(ctrl.DB, c.Hostname()); cab && resp.Location != paksa {
+		return c.Status(fiber.StatusNotFound).JSON(dto.ApiResponse{Code: fiber.StatusNotFound, Message: "Produk tidak ditemukan"})
+	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "successfully", Body: resp})
 }
 
@@ -171,9 +207,26 @@ func (ctrl *EcomPublicController) GetProduct(c *fiber.Ctx) error {
 func (ctrl *EcomPublicController) GetRelated(c *fiber.Ctx) error {
 	id := c.Params("id")
 	limit := c.QueryInt("limit", 6)
+	// Produk terkait diambil dari toko produk itu sendiri, jadi cukup
+	// memastikan produknya milik toko alamat ini.
+	if paksa, cab := usecase.TokoDariHost(ctrl.DB, c.Hostname()); cab {
+		var loc string
+		ctrl.DB.Table("products").Select("location").Where("id = ?", id).Scan(&loc)
+		if loc != paksa {
+			return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "OK", Body: []interface{}{}})
+		}
+	}
 	resp, fail := ctrl.Service.GetRelated(id, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "OK", Body: resp})
+}
+
+// tokoAlamat — location yang dipaksa alamat cabang ("" di domain utama).
+// Cabang tanpa toko online mengembalikan usecase.TokoTidakAda, yang tidak
+// cocok dengan barang mana pun (keranjang kosong, checkout ditolak).
+func tokoAlamat(db *gorm.DB, c *fiber.Ctx) string {
+	paksa, _ := usecase.TokoDariHost(db, c.Hostname())
+	return paksa
 }

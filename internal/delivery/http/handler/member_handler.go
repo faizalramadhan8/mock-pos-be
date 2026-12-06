@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 	"strconv"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
@@ -32,7 +33,7 @@ func (ctrl *MemberController) GetAll(c *fiber.Ctx) error {
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "20"))
 
-	members, total, fail := ctrl.Service.GetAll(search, page, limit)
+	members, total, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAll(search, page, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -55,7 +56,7 @@ func (ctrl *MemberController) SearchByPhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: "Phone number required"})
 	}
 
-	member, fail := ctrl.Service.SearchByPhone(phone)
+	member, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).SearchByPhone(phone)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -71,7 +72,7 @@ func (ctrl *MemberController) Create(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.Create(req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -83,7 +84,7 @@ func (ctrl *MemberController) GetStats(c *fiber.Ctx) error {
 	from := c.Query("from", "")
 	to := c.Query("to", "")
 
-	stats, fail := ctrl.Service.GetStats(id, from, to)
+	stats, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetStats(id, from, to)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -100,7 +101,7 @@ func (ctrl *MemberController) Update(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.Update(id, req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Update(id, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -109,7 +110,7 @@ func (ctrl *MemberController) Update(c *fiber.Ctx) error {
 
 func (ctrl *MemberController) Delete(c *fiber.Ctx) error {
 	id := c.Params("id")
-	if fail := ctrl.Service.Delete(id); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Delete(id); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Member deleted successfully"})
@@ -120,7 +121,7 @@ func (ctrl *MemberController) Delete(c *fiber.Ctx) error {
 func (ctrl *MemberController) GetPointMovements(c *fiber.Ctx) error {
 	id := c.Params("id")
 	limit, _ := strconv.Atoi(c.Query("limit", "100"))
-	rows, fail := ctrl.Service.GetPointMovements(id, limit)
+	rows, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetPointMovements(id, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

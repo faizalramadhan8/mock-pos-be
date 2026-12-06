@@ -17,6 +17,9 @@ import (
 )
 
 type InventoryService struct {
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang      string
 	Log         *zerolog.Logger
 	DB          *gorm.DB
 	MoveRepo    *repository.StockMovementRepository
@@ -70,8 +73,13 @@ func (s *InventoryService) CreateMovement(req dto.CreateStockMovementRequest, us
 		}
 	}
 
+	if req.SupplierID != "" && !milikCabang(s.DB, "suppliers", req.SupplierID, s.Cabang) {
+		tx.Rollback()
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Supplier tidak ditemukan di cabang ini"}
+	}
 	movement := &entity.StockMovement{
 		ID:            uuid.New().String(),
+		BranchID:      cabangPtr(s.Cabang),
 		ProductID:     req.ProductID,
 		Type:          req.Type,
 		Quantity:      req.Quantity,
@@ -141,8 +149,15 @@ func (s *InventoryService) CreateMovement(req dto.CreateStockMovementRequest, us
 			tx.Rollback()
 			return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Insufficient stock"}
 		}
-		tx.Model(&entity.Product{}).Where("id = ?", req.ProductID).
+		// Guard di WHERE + RowsAffected (pola anti-oversell CLAUDE.md):
+		// angka product.Stock di atas sudah basi begitu dibaca, dan kasir
+		// atau checkout online bisa memotong stok yang sama bersamaan.
+		res := tx.Model(&entity.Product{}).Where("id = ? AND stock >= ?", req.ProductID, stockDelta).
 			Update("stock", gorm.Expr("stock - ?", stockDelta))
+		if res.Error != nil || res.RowsAffected == 0 {
+			tx.Rollback()
+			return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Insufficient stock"}
+		}
 
 		// Consume FIFO batches for stock-out
 		s.consumeFIFO(tx, req.ProductID, stockDelta)
@@ -212,6 +227,11 @@ func (s *InventoryService) GetExpiringBatches(withinDays int) ([]dto.StockBatchR
 }
 
 func (s *InventoryService) ConsumeFIFO(productID string, qty int) *dto.ApiError {
+	// Batch dicari per product_id saja, jadi produknya dipastikan milik
+	// cabang aktif dulu.
+	if _, err := s.ProductRepo.FindByID(productID); err != nil {
+		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Product not found"}
+	}
 	tx := s.DB.Begin()
 	s.consumeFIFO(tx, productID, qty)
 	tx.Commit()
@@ -295,6 +315,7 @@ func (s *InventoryService) AdjustStock(productID string, req dto.StockAdjustment
 	// Insert audit trail movement record
 	movement := &entity.StockMovement{
 		ID:        uuid.New().String(),
+		BranchID:  product.BranchID,
 		ProductID: productID,
 		Quantity:  abs(diff),
 		UnitType:  "individual",

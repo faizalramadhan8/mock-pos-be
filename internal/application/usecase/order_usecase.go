@@ -29,6 +29,9 @@ import (
 const largeTransactionThreshold = 500_000.0
 
 type OrderService struct {
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang        string
 	Log           *zerolog.Logger
 	DB            *gorm.DB
 	Repo          *repository.OrderRepository
@@ -226,6 +229,9 @@ func (s *OrderService) Create(req dto.CreateOrderRequest, userID string) (*dto.O
 			cashSubtotal += lineTotal
 		}
 	}
+	if fail := s.cekMemberCabang(req.MemberID); fail != nil {
+		return nil, fail
+	}
 	if pointsToRedeem > 0 {
 		if req.MemberID == nil || *req.MemberID == "" {
 			return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Tebus barang dengan poin perlu pilih member dulu"}
@@ -257,7 +263,10 @@ func (s *OrderService) Create(req dto.CreateOrderRequest, userID string) (*dto.O
 	tx := s.DB.Begin()
 
 	order := &entity.Order{
-		ID:                 uuid.New().String(),
+		ID: uuid.New().String(),
+		// Cabang aktif, eksplisit. Hook BeforeCreate menebak dari
+		// order_source ('pos' = Bekasi), yang salah untuk kasir cabang lain.
+		BranchID:           cabangPtr(s.Cabang),
 		Subtotal:           req.Subtotal,
 		PPNRate:            req.PPNRate,
 		PPN:                req.PPN,
@@ -317,7 +326,7 @@ func (s *OrderService) Create(req dto.CreateOrderRequest, userID string) (*dto.O
 		// Tidak ada stock_movement / FIFO / product lookup.
 		if item.RedeemableItemID != nil && *item.RedeemableItemID != "" {
 			var ri entity.RedeemableItem
-			if err := tx.Where("id = ?", *item.RedeemableItemID).First(&ri).Error; err != nil {
+			if err := s.tebusDiCabang(tx).Where("id = ?", *item.RedeemableItemID).First(&ri).Error; err != nil {
 				tx.Rollback()
 				return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Redeemable item not found"}
 			}
@@ -329,7 +338,7 @@ func (s *OrderService) Create(req dto.CreateOrderRequest, userID string) (*dto.O
 				tx.Rollback()
 				return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Stok tebus habis: " + ri.Name}
 			}
-			if err := tx.Model(&entity.RedeemableItem{}).Where("id = ?", *item.RedeemableItemID).
+			if err := s.tebusDiCabang(tx).Model(&entity.RedeemableItem{}).Where("id = ?", *item.RedeemableItemID).
 				Updates(map[string]interface{}{
 					"stock":    gorm.Expr("stock - ?", item.Quantity),
 					"redeemed": gorm.Expr("redeemed + ?", item.Quantity),
@@ -405,6 +414,7 @@ func (s *OrderService) Create(req dto.CreateOrderRequest, userID string) (*dto.O
 		// dan Recent Movements jadi kosong.
 		if err := tx.Create(&entity.StockMovement{
 			ID:        uuid.New().String(),
+			BranchID:  cabangPtr(s.Cabang),
 			ProductID: item.ProductID,
 			Type:      "out",
 			Quantity:  stockDelta,
@@ -493,6 +503,20 @@ func (s *OrderService) Create(req dto.CreateOrderRequest, userID string) (*dto.O
 // applyPointsChange does the member.points mutation + audit-trail inserts
 // inside the supplied tx. Caller rolls back on error. Redeem first (so
 // negative balance impossible), then earn. Either may be 0.
+// cekMemberCabang — member yang ditempel ke pesanan harus milik cabang
+// aktif. Dulu hanya diperiksa saat menebus poin, jadi kasir Bekasi bisa
+// memasang member cabang lain: poinnya bertambah, dan nama + HP-nya ikut
+// terkirim di respons pesanan (temuan peninjau 5 Des 2026).
+func (s *OrderService) cekMemberCabang(memberID *string) *dto.ApiError {
+	if memberID == nil || *memberID == "" || s.MemberRepo == nil {
+		return nil
+	}
+	if _, err := s.MemberRepo.FindByID(*memberID); err != nil {
+		return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Member tidak ditemukan"}
+	}
+	return nil
+}
+
 func (s *OrderService) applyPointsChange(tx *gorm.DB, memberID, orderID, userID string, redeem, earn int) *dto.ApiError {
 	if redeem < 0 || earn < 0 {
 		return &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Internal: negative points operation"}
@@ -501,7 +525,11 @@ func (s *OrderService) applyPointsChange(tx *gorm.DB, memberID, orderID, userID 
 	// concurrent checkout untuk member yang sama tidak race ke balance
 	// negatif. MySQL InnoDB default REPEATABLE READ + row lock.
 	var member entity.Member
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", memberID).First(&member).Error; err != nil {
+	q := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", memberID)
+	if s.Cabang != "" {
+		q = q.Where("branch_id = ?", s.Cabang)
+	}
+	if err := q.First(&member).Error; err != nil {
 		return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Member tidak ditemukan saat update poin"}
 	}
 	balance := member.Points
@@ -741,32 +769,77 @@ func (s *OrderService) CancelOrder(id string) (*dto.OrderResponse, *dto.ApiError
 	if err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order not found"}
 	}
+	// Pesanan toko online dibatalkan dari panel toko online: jalurnya
+	// sendiri mengembalikan stok + mencatat movement + status ecom.
+	if order.OrderSource == "ecom" || order.OrderSource == "home" {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Pesanan online dibatalkan dari panel toko online"}
+	}
 	if order.Status != "completed" && order.Status != "pending" {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Order cannot be cancelled"}
 	}
+	// Pending belum pernah memotong stok: dulu jalur ini tetap menambah
+	// stok, jadi membatalkan pesanan pending menggelembungkan stok.
+	kembalikan := order.Status == "completed"
 
 	tx := s.DB.Begin()
-
-	// Restore stock
-	for _, item := range order.Items {
-		stockDelta := item.Quantity
-		if item.UnitType == "box" {
-			product, err := s.ProductRepo.FindByID(item.ProductID)
-			if err == nil && product.QtyPerBox > 0 {
-				stockDelta = item.Quantity * product.QtyPerBox
+	if kembalikan {
+		for _, item := range order.Items {
+			if item.RedeemableItemID != nil && *item.RedeemableItemID != "" {
+				if err := tx.Model(&entity.RedeemableItem{}).Where("id = ?", *item.RedeemableItemID).
+					Updates(map[string]interface{}{
+						"stock":    gorm.Expr("stock + ?", item.Quantity),
+						"redeemed": gorm.Expr("GREATEST(redeemed - ?, 0)", item.Quantity),
+					}).Error; err != nil {
+					tx.Rollback()
+					return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal mengembalikan stok tebus"}
+				}
+				continue
+			}
+			if item.ProductID == "" {
+				continue
+			}
+			stockDelta := item.Quantity
+			if item.UnitType == "box" {
+				product, err := s.ProductRepo.FindByID(item.ProductID)
+				if err == nil && product.QtyPerBox > 0 {
+					stockDelta = item.Quantity * product.QtyPerBox
+				}
+			}
+			if err := tx.Model(&entity.Product{}).Where("id = ?", item.ProductID).
+				Update("stock", gorm.Expr("stock + ?", stockDelta)).Error; err != nil {
+				tx.Rollback()
+				return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal mengembalikan stok"}
+			}
+			// Jejak Pergerakan Stok: dulu stok kembali tanpa catatan apa pun.
+			if err := tx.Create(&entity.StockMovement{
+				ID: uuid.New().String(), BranchID: order.BranchID, ProductID: item.ProductID,
+				Type: "in", Quantity: stockDelta, UnitType: item.UnitType, UnitPrice: item.UnitPrice,
+				Location: TempatProduk(tx, item.ProductID), Reason: "cancel",
+				Note: "Batal (Order #" + order.ID + ")", CreatedBy: order.CreatedBy, CreatedAt: time.Now(),
+			}).Error; err != nil {
+				tx.Rollback()
+				return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal mencatat pergerakan stok"}
 			}
 		}
-		tx.Model(&entity.Product{}).Where("id = ?", item.ProductID).
-			Update("stock", gorm.Expr("stock + ?", stockDelta))
 	}
 
-	order.Status = "cancelled"
-	if err := tx.Save(order).Error; err != nil {
+	// Update parsial dalam tx yang sama + penjaga status (bukan tx.Save:
+	// order membawa Items/Payments hasil Preload, lihat CLAUDE.md "GORM Save
+	// + HasMany dalam TX"). Dua pembatalan bersamaan tidak bisa sama-sama
+	// mengembalikan stok.
+	res := tx.Model(&entity.Order{}).Where("id = ? AND status = ?", order.ID, order.Status).Update("status", "cancelled")
+	if res.Error != nil {
 		tx.Rollback()
 		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to cancel order"}
 	}
-
-	tx.Commit()
+	if res.RowsAffected == 0 {
+		tx.Rollback()
+		return nil, &dto.ApiError{StatusCode: fiber.ErrConflict, Message: "Pesanan ini sudah berubah status"}
+	}
+	if err := tx.Commit().Error; err != nil {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to cancel order"}
+	}
+	order.Status = "cancelled"
 	resp := s.toResponse(order)
 	return &resp, nil
 }
@@ -1144,6 +1217,9 @@ func (s *OrderService) CreatePending(req dto.CreatePendingOrderRequest, userID s
 			cashSubtotal += lineTotal
 		}
 	}
+	if fail := s.cekMemberCabang(req.MemberID); fail != nil {
+		return nil, fail
+	}
 	if pointsToRedeem > 0 {
 		if req.MemberID == nil || *req.MemberID == "" {
 			return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Tebus barang dengan poin perlu pilih member"}
@@ -1160,7 +1236,10 @@ func (s *OrderService) CreatePending(req dto.CreatePendingOrderRequest, userID s
 	tx := s.DB.Begin()
 
 	order := &entity.Order{
-		ID:                 uuid.New().String(),
+		ID: uuid.New().String(),
+		// Cabang aktif, eksplisit. Hook BeforeCreate menebak dari
+		// order_source ('pos' = Bekasi), yang salah untuk kasir cabang lain.
+		BranchID:           cabangPtr(s.Cabang),
 		Subtotal:           req.Subtotal,
 		PPNRate:            req.PPNRate,
 		PPN:                req.PPN,
@@ -1261,6 +1340,12 @@ func (s *OrderService) MarkAsPaid(orderID string, req dto.MarkAsPaidRequest, use
 	if err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order not found"}
 	}
+	// Pesanan toko online punya jalurnya sendiri (stoknya SUDAH dipotong saat
+	// checkout). Lewat kasir, lunas memotong stok kedua kali dan batal
+	// membuang reservasinya tanpa mengembalikan stok (temuan peninjau 5 Des).
+	if order.OrderSource == "ecom" || order.OrderSource == "home" {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Pesanan online diproses dari panel toko online"}
+	}
 	if order.Status != "pending" {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Order is not pending"}
 	}
@@ -1280,7 +1365,7 @@ func (s *OrderService) MarkAsPaid(orderID string, req dto.MarkAsPaidRequest, use
 		// REDEEM ROW: decrement redeemable_items.stock + redeemed counter.
 		if item.RedeemableItemID != nil && *item.RedeemableItemID != "" {
 			var ri entity.RedeemableItem
-			if err := tx.Where("id = ?", *item.RedeemableItemID).First(&ri).Error; err != nil {
+			if err := s.tebusDiCabang(tx).Where("id = ?", *item.RedeemableItemID).First(&ri).Error; err != nil {
 				tx.Rollback()
 				return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Redeemable item not found"}
 			}
@@ -1288,7 +1373,7 @@ func (s *OrderService) MarkAsPaid(orderID string, req dto.MarkAsPaidRequest, use
 				tx.Rollback()
 				return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Stok tebus habis: " + ri.Name}
 			}
-			if err := tx.Model(&entity.RedeemableItem{}).Where("id = ?", *item.RedeemableItemID).
+			if err := s.tebusDiCabang(tx).Model(&entity.RedeemableItem{}).Where("id = ?", *item.RedeemableItemID).
 				Updates(map[string]interface{}{
 					"stock":    gorm.Expr("stock - ?", item.Quantity),
 					"redeemed": gorm.Expr("redeemed + ?", item.Quantity),
@@ -1328,6 +1413,7 @@ func (s *OrderService) MarkAsPaid(orderID string, req dto.MarkAsPaidRequest, use
 		// Audit trail: stock-out movement record (sama dengan flow Create order).
 		if err := tx.Create(&entity.StockMovement{
 			ID:        uuid.New().String(),
+			BranchID:  cabangPtr(s.Cabang),
 			ProductID: item.ProductID,
 			Type:      "out",
 			Quantity:  stockDelta,
@@ -1420,6 +1506,12 @@ func (s *OrderService) CancelPending(orderID string, userID string) *dto.ApiErro
 	if err != nil {
 		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Order not found"}
 	}
+	// Pesanan toko online punya jalurnya sendiri (stoknya SUDAH dipotong saat
+	// checkout). Lewat kasir, lunas memotong stok kedua kali dan batal
+	// membuang reservasinya tanpa mengembalikan stok (temuan peninjau 5 Des).
+	if order.OrderSource == "ecom" || order.OrderSource == "home" {
+		return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Pesanan online diproses dari panel toko online"}
+	}
 	if order.Status != "pending" {
 		return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Hanya pesanan pending yang bisa dibatalkan"}
 	}
@@ -1473,7 +1565,7 @@ func (s *OrderService) sendPendingInvoiceWASync(order *entity.Order, bankAccount
 		storeAddress = settings.StoreAddress
 		storePhone = settings.StorePhone
 		// BankAccounts is JSON; caller passes an ID — pick matching account or first.
-		bankLine = pickBankAccountLine(settings.BankAccounts, bankAccountID)
+		bankLine = pickBankAccountLine(rekeningCabang(settings.BankAccounts, s.Cabang), bankAccountID)
 	}
 	text := whatsapp.FormatPendingInvoice(order, storeName, storeAddress, storePhone, bankLine)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -1590,4 +1682,29 @@ func (s *OrderService) toResponse(o *entity.Order) dto.OrderResponse {
 		})
 	}
 	return resp
+}
+
+// tebusDiCabang — barang tebus poin milik cabang aktif saja (000087). Tanpa
+// cabang (jalur lama) tidak disaring.
+func (s *OrderService) tebusDiCabang(tx *gorm.DB) *gorm.DB {
+	if s.Cabang == "" {
+		return tx
+	}
+	return tx.Where("redeemable_items.branch_id = ?", s.Cabang)
+}
+
+// rekeningCabang — rekening tujuan transfer di tagihan WA hanya milik cabang
+// yang menjual. Tanpa ini customer cabang baru bisa disuruh transfer ke
+// rekening Bekasi.
+func rekeningCabang(semua []entity.BankAccount, cabang string) []entity.BankAccount {
+	if cabang == "" {
+		return semua
+	}
+	out := make([]entity.BankAccount, 0, len(semua))
+	for _, a := range semua {
+		if a.BranchID != nil && *a.BranchID == cabang {
+			out = append(out, a)
+		}
+	}
+	return out
 }

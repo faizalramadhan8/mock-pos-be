@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 	"strconv"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
@@ -35,7 +36,7 @@ func (ctrl *OrderController) GetAll(c *fiber.Ctx) error {
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "20"))
 
-	orders, total, fail := ctrl.Service.GetAll(status, source, page, limit)
+	orders, total, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAll(status, source, page, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -54,7 +55,7 @@ func (ctrl *OrderController) GetAll(c *fiber.Ctx) error {
 
 func (ctrl *OrderController) GetByID(c *fiber.Ctx) error {
 	id := c.Params("id")
-	order, fail := ctrl.Service.GetByID(id)
+	order, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetByID(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -71,7 +72,7 @@ func (ctrl *OrderController) Create(c *fiber.Ctx) error {
 	}
 
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.Create(req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -80,7 +81,7 @@ func (ctrl *OrderController) Create(c *fiber.Ctx) error {
 
 func (ctrl *OrderController) Cancel(c *fiber.Ctx) error {
 	id := c.Params("id")
-	resp, fail := ctrl.Service.CancelOrder(id)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).CancelOrder(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -90,7 +91,7 @@ func (ctrl *OrderController) Cancel(c *fiber.Ctx) error {
 func (ctrl *OrderController) ResendWA(c *fiber.Ctx) error {
 	id := c.Params("id")
 	claims := c.Locals("session").(*dto.JWTClaims)
-	if fail := ctrl.Service.ResendReceiptWA(id, claims.ID); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ResendReceiptWA(id, claims.ID); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Receipt sent to WhatsApp"})
@@ -107,7 +108,7 @@ func (ctrl *OrderController) CreatePending(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.CreatePending(req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).CreatePending(req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -125,7 +126,7 @@ func (ctrl *OrderController) MarkAsPaid(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.MarkAsPaid(id, req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).MarkAsPaid(id, req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -144,7 +145,7 @@ func (ctrl *OrderController) EditPayments(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.EditPayments(id, req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).EditPayments(id, req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -155,7 +156,7 @@ func (ctrl *OrderController) EditPayments(c *fiber.Ctx) error {
 func (ctrl *OrderController) CancelPending(c *fiber.Ctx) error {
 	id := c.Params("id")
 	claims := c.Locals("session").(*dto.JWTClaims)
-	if fail := ctrl.Service.CancelPending(id, claims.ID); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).CancelPending(id, claims.ID); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Pending order cancelled"})
@@ -165,7 +166,7 @@ func (ctrl *OrderController) CancelPending(c *fiber.Ctx) error {
 func (ctrl *OrderController) ResendPendingInvoice(c *fiber.Ctx) error {
 	id := c.Params("id")
 	bankID := c.Query("bank_account_id", "")
-	if fail := ctrl.Service.ResendPendingInvoiceWA(id, bankID); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ResendPendingInvoiceWA(id, bankID); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Invoice sent to customer"})
@@ -176,7 +177,7 @@ func (ctrl *OrderController) ResendPendingInvoice(c *fiber.Ctx) error {
 func (ctrl *OrderController) Aggregate(c *fiber.Ctx) error {
 	from := c.Query("from", "")
 	to := c.Query("to", "")
-	resp, fail := ctrl.Service.Aggregate(from, to, c.Query("source", ""))
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Aggregate(from, to, c.Query("source", ""))
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -184,7 +185,7 @@ func (ctrl *OrderController) Aggregate(c *fiber.Ctx) error {
 }
 
 func (ctrl *OrderController) GetStats(c *fiber.Ctx) error {
-	revenue, count, fail := ctrl.Service.GetRevenueStats()
+	revenue, count, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetRevenueStats()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

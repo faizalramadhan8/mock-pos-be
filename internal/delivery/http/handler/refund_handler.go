@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
 	"github.com/faizalramadhan/pos-be/internal/application/usecase"
@@ -36,7 +37,7 @@ func (ctrl *RefundController) Create(c *fiber.Ctx) error {
 	}
 
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.Create(req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -45,7 +46,7 @@ func (ctrl *RefundController) Create(c *fiber.Ctx) error {
 
 func (ctrl *RefundController) GetByOrderID(c *fiber.Ctx) error {
 	orderID := c.Params("orderId")
-	refunds, fail := ctrl.Service.GetByOrderID(orderID)
+	refunds, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetByOrderID(orderID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

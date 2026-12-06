@@ -23,7 +23,7 @@ func UseExpenseRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewExpenseController(ctx)
 
-	exp := r.Group("/expenses", auth.AllowAll())
+	exp := r.Group("/expenses", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	exp.Get("/", ctrl.List)
 	exp.Get("/profit-loss", auth.AllowSuperAdmin(), ctrl.ProfitLoss)
 	exp.Get("/categories", ctrl.ListCategories)
@@ -31,5 +31,8 @@ func UseExpenseRouter(ctx context.Context, r fiber.Router) {
 	exp.Put("/:id", auth.AllowAdmins(), ctrl.Update)
 	exp.Delete("/:id", auth.AllowAdmins(), ctrl.Delete)
 	exp.Post("/categories", auth.AllowAdmins(), ctrl.CreateCategory)
-	exp.Put("/categories/:id", auth.AllowAdmins(), ctrl.UpdateCategory)
+	// Kategori pengeluaran dipakai SEMUA cabang: mengganti nama atau
+	// menonaktifkannya mengubah laporan cabang lain. Menambah tetap boleh
+	// admin (tidak mengubah apa pun yang sudah ada); mengubah hanya superadmin.
+	exp.Put("/categories/:id", auth.AllowSuperAdmin(), ctrl.UpdateCategory)
 }

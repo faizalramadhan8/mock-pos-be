@@ -18,18 +18,23 @@ func UseAuthRouter(ctx context.Context, r fiber.Router) {
 	deviceCtrl := handler.NewDeviceController(ctx)
 
 	authGroup := r.Group("/auth")
-	authGroup.Post("/register", ctrl.Register)
+	// /auth/register PUBLIK DIHAPUS (2 Des 2026): menerima `role` apa pun
+	// tanpa login, jadi siapa saja bisa membuat akun superadmin. Karyawan
+	// dibuat lewat POST /users (admin), customer lewat /register-customer.
 	// Public customer register — force role='user'. Bu Santi 21 Jul 2026.
 	authGroup.Post("/register-customer", ctrl.RegisterCustomer)
 	authGroup.Post("/login", ctrl.Login)
+	// Login Google, customer saja (6 Des 2026). Config publik = Client ID.
+	authGroup.Get("/google/config", ctrl.GoogleConfig)
+	authGroup.Post("/google", ctrl.LoginGoogle)
 	authGroup.Post("/logout", ctrl.Logout)
-	authGroup.Get("/session", auth.AllowAll(), ctrl.GetProfile)
-	authGroup.Post("/change-password", auth.AllowAll(), ctrl.ChangePassword)
+	authGroup.Get("/session", auth.AllowSemuaAkun(), ctrl.GetProfile)
+	authGroup.Post("/change-password", auth.AllowSemuaAkun(), ctrl.ChangePassword)
 
 	// Customer self-service (Sprint 2) — auth required, self-scoped (user
 	// ID diambil dari JWT, tidak dari URL).
-	authGroup.Patch("/me", auth.AllowAll(), ctrl.UpdateProfile)
-	authGroup.Post("/me/password", auth.AllowAll(), ctrl.ChangeMyPassword)
+	authGroup.Patch("/me", auth.AllowSemuaAkun(), ctrl.UpdateProfile)
+	authGroup.Post("/me/password", auth.AllowSemuaAkun(), ctrl.ChangeMyPassword)
 
 	// Password reset via email OTP (public — customer lupa password).
 	authGroup.Post("/password-reset/request", ctrl.RequestPasswordResetOTP)
@@ -51,5 +56,5 @@ func UseAuthRouter(ctx context.Context, r fiber.Router) {
 	users.Delete("/:id", ctrl.DeleteUser)
 	users.Get("/:id/devices", deviceCtrl.List)
 	users.Delete("/:id/devices/:device_id", deviceCtrl.Revoke)
-	users.Post("/:id/devices/:device_id/approve", deviceCtrl.EmergencyApprove)
+	users.Post("/:id/devices/:device_id/approve", auth.AllowSuperAdmin(), deviceCtrl.EmergencyApprove)
 }

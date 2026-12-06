@@ -12,7 +12,10 @@ import (
 //
 // Lihat migration 000040.
 type RedeemableItem struct {
-	ID          string         `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang pemilik (migration 000087). WAJIB diisi kode dari
+	// cabang aktif; kolomnya NOT NULL dan tidak ada hook pengisi.
+	BranchID    string         `gorm:"column:branch_id;type:varchar(36);not null" json:"branch_id"`
 	Name        string         `gorm:"type:varchar(200);not null" json:"name"`
 	Description string         `gorm:"type:varchar(500);null" json:"description,omitempty"`
 	Image       string         `gorm:"type:varchar(500);null" json:"image,omitempty"`

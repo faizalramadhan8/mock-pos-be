@@ -16,6 +16,9 @@ import (
 )
 
 type PurchaseInvoiceService struct {
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang      string
 	Log         *zerolog.Logger
 	DB          *gorm.DB
 	Repo        *repository.PurchaseInvoiceRepository
@@ -62,10 +65,17 @@ func (s *PurchaseInvoiceService) Create(req dto.CreatePurchaseInvoiceRequest, us
 		}
 	}
 
+	// Diperiksa SEBELUM Begin: return di dalam tx tanpa Rollback menahan
+	// satu koneksi DB selamanya (temuan peninjau 5 Des 2026).
+	if req.SupplierID != "" && !milikCabang(s.DB, "suppliers", req.SupplierID, s.Cabang) {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Supplier tidak ditemukan di cabang ini"}
+	}
+
 	tx := s.DB.Begin()
 
 	invoice := &entity.PurchaseInvoice{
 		ID:             uuid.New().String(),
+		BranchID:       s.Cabang,
 		InvoiceNumber:  strings.TrimSpace(req.InvoiceNumber),
 		SupplierID:     req.SupplierID,
 		InvoiceDate:    invoiceDate,
@@ -240,6 +250,12 @@ func (s *PurchaseInvoiceService) Update(id string, req dto.CreatePurchaseInvoice
 		if req.PaymentTerms == "COD" {
 			dueDate = &invoiceDate
 		}
+	}
+
+	// Diperiksa SEBELUM Begin: return di dalam tx tanpa Rollback menahan
+	// satu koneksi DB selamanya (temuan peninjau 5 Des 2026).
+	if req.SupplierID != "" && !milikCabang(s.DB, "suppliers", req.SupplierID, s.Cabang) {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Supplier tidak ditemukan di cabang ini"}
 	}
 
 	tx := s.DB.Begin()

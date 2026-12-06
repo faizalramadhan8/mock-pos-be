@@ -15,6 +15,9 @@ import (
 )
 
 type MemberService struct {
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang        string
 	Log           *zerolog.Logger
 	Repo          *repository.MemberRepository
 	OrderRepo     *repository.OrderRepository
@@ -97,7 +100,9 @@ func (s *MemberService) Create(req dto.CreateMemberRequest) (*dto.MemberResponse
 		memberClass = &c
 	}
 	member := &entity.Member{
-		ID:           uuid.New().String(),
+		ID: uuid.New().String(),
+		// Member milik cabang yang mendaftarkan (poin ikut cabang).
+		BranchID:     cabangPtr(s.Cabang),
 		Name:         req.Name,
 		Phone:        req.Phone,
 		Address:      req.Address,

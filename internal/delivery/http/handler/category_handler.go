@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
 	"github.com/faizalramadhan/pos-be/internal/application/usecase"
@@ -27,7 +28,7 @@ func NewCategoryController(ctx context.Context) *CategoryController {
 }
 
 func (ctrl *CategoryController) GetAll(c *fiber.Ctx) error {
-	categories, fail := ctrl.Service.GetAll()
+	categories, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAll()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -43,7 +44,7 @@ func (ctrl *CategoryController) Create(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.Create(req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -57,7 +58,7 @@ func (ctrl *CategoryController) Update(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(dto.ApiResponse{Code: fiber.ErrUnprocessableEntity.Code, Message: fiber.ErrUnprocessableEntity.Message, Error: err.Error()})
 	}
 
-	resp, fail := ctrl.Service.Update(id, req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Update(id, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -66,7 +67,7 @@ func (ctrl *CategoryController) Update(c *fiber.Ctx) error {
 
 func (ctrl *CategoryController) Delete(c *fiber.Ctx) error {
 	id := c.Params("id")
-	if fail := ctrl.Service.Delete(id); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Delete(id); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Category deleted successfully"})

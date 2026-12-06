@@ -64,12 +64,16 @@ type ShippingRatesResponse struct {
 // masing dengan kurir dan ongkirnya sendiri — persis seperti Tokopedia.
 type CheckoutGroupRequest struct {
 	Location string `json:"location" validate:"required,oneof=home store"`
-	// Courier + Service = CODE Biteship (mis. "sicepat"+"reg"). Wajib supaya
-	// downstream CreateBiteshipShipment berhasil call Biteship /v1/orders.
+	// Fulfillment — "delivery" (bawaan, kosong = delivery) atau "pickup".
+	// Pickup hanya diterima kalau cabang toko ini menyalakan ambil di toko.
+	Fulfillment string `json:"fulfillment,omitempty" validate:"omitempty,oneof=delivery pickup"`
+	// Courier + Service = CODE Biteship (mis. "sicepat"+"reg"). Wajib untuk
+	// delivery (diperiksa di usecase, karena validator tidak tahu soal
+	// pickup) supaya CreateBiteshipShipment bisa memanggil /v1/orders.
 	// *Name = display friendly untuk UI. Opsional.
-	ShippingCourier     string  `json:"shipping_courier" validate:"required"`
+	ShippingCourier     string  `json:"shipping_courier"`
 	ShippingCourierName string  `json:"shipping_courier_name,omitempty"`
-	ShippingService     string  `json:"shipping_service" validate:"required"`
+	ShippingService     string  `json:"shipping_service"`
 	ShippingServiceName string  `json:"shipping_service_name,omitempty"`
 	ShippingCost        float64 `json:"shipping_cost" validate:"gte=0"`
 	ShippingETD         string  `json:"shipping_etd"`
@@ -79,7 +83,9 @@ type CheckoutGroupRequest struct {
 }
 
 type CheckoutCreateRequest struct {
-	AddressID string `json:"address_id" validate:"required,uuid"`
+	// AddressID — wajib kalau ada toko yang dikirim. Checkout yang semuanya
+	// ambil di toko tidak butuh alamat (diperiksa di usecase).
+	AddressID string `json:"address_id" validate:"omitempty,uuid"`
 	// Groups — satu entri per toko yang ada barangnya di keranjang. Field
 	// pengiriman yang dulu datar di sini SENGAJA dihapus, bukan dipertahankan
 	// sebagai cadangan: payload lama yang lolos akan memakai satu kurir untuk
@@ -103,6 +109,23 @@ type CheckoutCreateRequest struct {
 	// Buy-now mode — bypass cart entirely. Kalau di-set, checkout langsung
 	// dari list ini (bukan dari cart DB). Cart user tidak disentuh.
 	BuyNowItems []BuyNowItem `json:"buy_now_items,omitempty"`
+}
+
+// PickupInfo — toko tempat pesanan pickup diambil. Dari data cabang saat
+// ditampilkan, jadi jam buka yang berubah langsung terlihat.
+type PickupInfo struct {
+	StoreName    string   `json:"store_name"`
+	Area         string   `json:"area,omitempty"`
+	Address      *string  `json:"address,omitempty"`
+	Phone        *string  `json:"phone,omitempty"`
+	OpeningHours *string  `json:"opening_hours,omitempty"`
+	Latitude     *float64 `json:"latitude,omitempty"`
+	Longitude    *float64 `json:"longitude,omitempty"`
+	ReadyAt      *string  `json:"ready_at,omitempty"`
+	// Siapa yang mengambil — pesanan pickup tidak punya alamat penerima,
+	// jadi ini satu-satunya cara kasir mencocokkan orang yang datang.
+	CustomerName  string `json:"customer_name,omitempty"`
+	CustomerPhone string `json:"customer_phone,omitempty"`
 }
 
 // BuyNowItem — payload direct-checkout dari tombol "Beli Sekarang" di PDP.
@@ -165,7 +188,10 @@ type CustomerOrderListItem struct {
 }
 
 type CustomerOrderDetail struct {
-	ID           string  `json:"id"`
+	ID string `json:"id"`
+	// Location — toko pesanan ("home"/"store"). Dipakai label cetak untuk
+	// mengambil alamat pengirim toko yang benar.
+	Location     string  `json:"location"`
 	Subtotal     float64 `json:"subtotal"`
 	ShippingCost float64 `json:"shipping_cost"`
 	Total        float64 `json:"total"`
@@ -188,8 +214,32 @@ type CustomerOrderDetail struct {
 	// belum upload. Dipakai customer untuk melihat yang sudah dikirim, dan
 	// admin untuk memeriksa sebelum mengonfirmasi pembayaran.
 	PaymentProof string `json:"payment_proof,omitempty"`
+	// PaymentConfirmedBy — nama orang toko yang menandai lunas (kasir/admin).
+	// Hanya diisi di tampilan admin/kasir, tidak pernah untuk customer.
+	PaymentConfirmedBy string `json:"payment_confirmed_by,omitempty"`
+	// LabelBiteship — tombol label resmi Biteship boleh tampil (admin/kasir
+	// saja): saklar BITESHIP_LABEL_API menyala + kurir dipesan lewat Biteship
+	// + bukan ambil di toko.
+	LabelBiteship bool `json:"label_biteship,omitempty"`
 
 	Items []CustomerOrderItemDetail `json:"items"`
+
+	// Fulfillment — "delivery" atau "pickup". Pickup tidak punya alamat,
+	// kurir, maupun resi; yang ditampilkan adalah Pickup di bawah.
+	Fulfillment string      `json:"fulfillment"`
+	Pickup      *PickupInfo `json:"pickup,omitempty"`
+
+	// RekeningTujuan — rekening transfer manual milik TOKO pesanan ini
+	// (Tahap 3). Dulu halaman pesanan mengambil rekening dari pengaturan
+	// umum (selalu rumah), jadi pesanan Bekasi menyuruh transfer ke rekening
+	// rumah. Sekarang dikirim bersama pesanannya.
+	//
+	// Tanpa omitempty: daftar kosong harus terkirim sebagai [] supaya FE
+	// menampilkan "hubungi admin", bukan jatuh ke rekening pengaturan umum
+	// (di domain utama = rekening rumah) untuk pesanan Bekasi.
+	RekeningTujuan []RekeningPublik `json:"rekening_tujuan"`
+	// KontakWA — nomor WA toko pesanan ini, alasan yang sama dengan rekening.
+	KontakWA string `json:"kontak_wa"`
 
 	Shipping struct {
 		// Courier + ServiceName = DISPLAY-friendly (mis. "SiCepat"+"Reguler").
@@ -247,4 +297,28 @@ type CustomerOrderItemDetail struct {
 	UnitPrice float64 `json:"unit_price"`
 	Subtotal  float64 `json:"subtotal"`
 	Image     string  `json:"image,omitempty"`
+}
+
+// RekeningPublik — rekening tujuan transfer yang boleh dilihat customer.
+type RekeningPublik struct {
+	BankName      string `json:"bank_name"`
+	AccountNumber string `json:"account_number"`
+	AccountHolder string `json:"account_holder"`
+}
+
+// PengirimLabel — identitas pengirim di label paket (dari ecom_settings,
+// sumber yang sama dengan titik jemput kurir).
+type PengirimLabel struct {
+	Nama    string `json:"nama"`
+	Alamat  string `json:"alamat"`
+	Telepon string `json:"telepon"`
+}
+
+// PesananOnlineKasir — detail pesanan untuk tab Pesanan Online di kasir.
+type PesananOnlineKasir struct {
+	*CustomerOrderDetail
+	Pengirim PengirimLabel `json:"pengirim"`
+	// Customer — nama akun pemesan, untuk mencocokkan orang yang datang
+	// mengambil pesanan.
+	Customer string `json:"customer"`
 }

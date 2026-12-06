@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 	"strconv"
 	"strings"
 
@@ -35,7 +36,7 @@ func (ctrl *ProductController) GetAll(c *fiber.Ctx) error {
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "50"))
 
-	products, total, fail := ctrl.Service.GetAll(search, categoryID, supplierID, page, limit)
+	products, total, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAll(search, categoryID, supplierID, page, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -54,7 +55,7 @@ func (ctrl *ProductController) GetAll(c *fiber.Ctx) error {
 
 func (ctrl *ProductController) GetByID(c *fiber.Ctx) error {
 	id := c.Params("id")
-	product, fail := ctrl.Service.GetByID(id)
+	product, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetByID(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -63,7 +64,7 @@ func (ctrl *ProductController) GetByID(c *fiber.Ctx) error {
 
 func (ctrl *ProductController) GetBySKU(c *fiber.Ctx) error {
 	sku := c.Params("sku")
-	product, fail := ctrl.Service.GetBySKU(sku)
+	product, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetBySKU(sku)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -75,7 +76,7 @@ func (ctrl *ProductController) GetBySKU(c *fiber.Ctx) error {
 // gen tidak collide dengan SKU yang stuck di tombstone row.
 func (ctrl *ProductController) NextSKU(c *fiber.Ctx) error {
 	prefix := strings.ToUpper(strings.TrimSpace(c.Query("prefix", "")))
-	sku, fail := ctrl.Service.NextSKU(prefix)
+	sku, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).NextSKU(prefix)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -83,7 +84,7 @@ func (ctrl *ProductController) NextSKU(c *fiber.Ctx) error {
 }
 
 func (ctrl *ProductController) GetLowStock(c *fiber.Ctx) error {
-	products, fail := ctrl.Service.GetLowStock()
+	products, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetLowStock()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -100,7 +101,7 @@ func (ctrl *ProductController) Create(c *fiber.Ctx) error {
 	}
 
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.Create(req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -115,7 +116,7 @@ func (ctrl *ProductController) Update(c *fiber.Ctx) error {
 	}
 
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.Update(id, req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Update(id, req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -132,7 +133,7 @@ func (ctrl *ProductController) AdjustStock(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.AdjustStock(id, req.Delta)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).AdjustStock(id, req.Delta)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -141,7 +142,7 @@ func (ctrl *ProductController) AdjustStock(c *fiber.Ctx) error {
 
 func (ctrl *ProductController) Delete(c *fiber.Ctx) error {
 	id := c.Params("id")
-	if fail := ctrl.Service.Delete(id); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Delete(id); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Product deleted successfully"})
@@ -150,7 +151,7 @@ func (ctrl *ProductController) Delete(c *fiber.Ctx) error {
 func (ctrl *ProductController) GetPriceHistory(c *fiber.Ctx) error {
 	id := c.Params("id")
 	priceType := c.Query("price_type", "")
-	rows, fail := ctrl.Service.GetPriceHistory(id, priceType)
+	rows, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetPriceHistory(id, priceType)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -159,7 +160,7 @@ func (ctrl *ProductController) GetPriceHistory(c *fiber.Ctx) error {
 
 func (ctrl *ProductController) ToggleActive(c *fiber.Ctx) error {
 	id := c.Params("id")
-	resp, fail := ctrl.Service.ToggleActive(id)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ToggleActive(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -169,7 +170,7 @@ func (ctrl *ProductController) ToggleActive(c *fiber.Ctx) error {
 // ListPriceTiers GET /products/:id/tiers
 func (ctrl *ProductController) ListPriceTiers(c *fiber.Ctx) error {
 	id := c.Params("id")
-	tiers, fail := ctrl.Service.ListPriceTiers(id)
+	tiers, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ListPriceTiers(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -179,7 +180,7 @@ func (ctrl *ProductController) ListPriceTiers(c *fiber.Ctx) error {
 // ListTierHistory GET /products/:id/tier-history — audit trail tier CRUD.
 func (ctrl *ProductController) ListTierHistory(c *fiber.Ctx) error {
 	id := c.Params("id")
-	rows, fail := ctrl.Service.ListTierHistory(id)
+	rows, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ListTierHistory(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -211,7 +212,7 @@ func (ctrl *ProductController) CreatePriceTier(c *fiber.Ctx) error {
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
-	resp, fail := ctrl.Service.CreatePriceTier(id, req, userIDFromCtx(c))
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).CreatePriceTier(id, req, userIDFromCtx(c))
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -228,7 +229,7 @@ func (ctrl *ProductController) UpdatePriceTier(c *fiber.Ctx) error {
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
-	resp, fail := ctrl.Service.UpdatePriceTier(tierID, req, userIDFromCtx(c))
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).UpdatePriceTier(tierID, req, userIDFromCtx(c))
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -238,7 +239,7 @@ func (ctrl *ProductController) UpdatePriceTier(c *fiber.Ctx) error {
 // DeletePriceTier DELETE /products/:id/tiers/:tierId
 func (ctrl *ProductController) DeletePriceTier(c *fiber.Ctx) error {
 	tierID := c.Params("tierId")
-	if fail := ctrl.Service.DeletePriceTier(tierID, userIDFromCtx(c)); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).DeletePriceTier(tierID, userIDFromCtx(c)); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Tier deleted"})
@@ -254,7 +255,7 @@ func (ctrl *ProductController) SetRedeemable(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(dto.ApiResponse{Code: fiber.ErrUnprocessableEntity.Code, Message: fiber.ErrUnprocessableEntity.Message, Error: err.Error()})
 	}
-	resp, fail := ctrl.Service.SetRedeemable(id, req.IsRedeemable)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).SetRedeemable(id, req.IsRedeemable)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

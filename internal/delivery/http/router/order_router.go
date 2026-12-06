@@ -15,7 +15,7 @@ func UseOrderRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewOrderController(ctx)
 
-	orders := r.Group("/orders", auth.AllowAll())
+	orders := r.Group("/orders", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	orders.Get("/", ctrl.GetAll)
 	orders.Get("/stats", ctrl.GetStats)
 	orders.Get("/aggregate", ctrl.Aggregate)
@@ -36,6 +36,23 @@ func UseOrderRouter(ctx context.Context, r fiber.Router) {
 	orders.Post("/:id/mark-paid", auth.AllowCashier(), ctrl.MarkAsPaid)
 	orders.Post("/:id/cancel-pending", auth.AllowCashier(), ctrl.CancelPending)
 	orders.Post("/:id/resend-invoice", auth.AllowCashier(), ctrl.ResendPendingInvoice)
+
+	// Pesanan online di kasir (6 Des 2026) — semua karyawan cabang. Aturan
+	// siapa boleh apa (kasir tidak boleh membatalkan, konfirmasi lunas wajib
+	// ada bukti) ada di usecase UbahStatusDariKasir, bukan di sini.
+	online := NewPesananOnlineRoutes(ctx)
+	po := r.Group("/pesanan-online", auth.AllowKaryawan(), middleware.CabangAktif(dbCabang(ctx)))
+	po.Get("/", online.List)
+	po.Get("/ringkasan", online.Ringkasan)
+	po.Get("/:id", online.Get)
+	po.Patch("/:id/status", online.UbahStatus)
+	po.Post("/:id/resi", online.SimpanResi)
+	po.Get("/:id/label-biteship", online.LabelBiteship)
+}
+
+// NewPesananOnlineRoutes — dipisah supaya UseOrderRouter tetap terbaca.
+func NewPesananOnlineRoutes(ctx context.Context) *handler.PesananOnlineController {
+	return handler.NewPesananOnlineController(ctx)
 }
 
 func UseInventoryRouter(ctx context.Context, r fiber.Router) {
@@ -43,7 +60,7 @@ func UseInventoryRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewInventoryController(ctx)
 
-	inventory := r.Group("/inventory", auth.AllowAll())
+	inventory := r.Group("/inventory", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	inventory.Get("/movements", ctrl.GetAllMovements)
 	inventory.Post("/movements", auth.AllowInventoryWrite(), ctrl.CreateMovement)
 	inventory.Patch("/movements/:id/payment-status", auth.AllowInventoryWrite(), ctrl.UpdatePaymentStatus)
@@ -60,7 +77,7 @@ func UseRefundRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewRefundController(ctx)
 
-	refunds := r.Group("/refunds", auth.AllowAdmins())
+	refunds := r.Group("/refunds", auth.AllowAdmins(), middleware.CabangAktif(dbCabang(ctx)))
 	refunds.Post("/", ctrl.Create)
 	refunds.Get("/order/:orderId", ctrl.GetByOrderID)
 }

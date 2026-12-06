@@ -26,7 +26,14 @@ func NewEcomAdminAnalyticsService(ctx context.Context, db *gorm.DB) *EcomAdminAn
 
 // Get — semua metrik dalam 1 request, cegah round-trip. Range = 30 hari default.
 // Get — `location` kosong = Gabungan, "home"/"store" = satu toko.
-func (s *EcomAdminAnalyticsService) Get(location string) (*dto.EcomAdminAnalytics, *dto.ApiError) {
+//
+// lihatModal — isi Harga Jual / Modal / Gain. Hanya untuk superadmin
+// (owner): di POS angka modal & gain juga tidak terlihat oleh admin toko
+// online maupun kasir.
+//
+// Omzet di sini = total − ongkir (ongkir uang titipan kurir, bukan hasil
+// jualan; aturan yang sama dengan Arus Kas POS, insiden 30 Sep 2026).
+func (s *EcomAdminAnalyticsService) Get(location string, lihatModal bool) (*dto.EcomAdminAnalytics, *dto.ApiError) {
 	sumber := SumberPesananTempat(location)
 	loc, _ := time.LoadLocation("Asia/Jakarta")
 	now := time.Now().In(loc)
@@ -56,7 +63,7 @@ func (s *EcomAdminAnalyticsService) Get(location string) (*dto.EcomAdminAnalytic
 		Orders  int
 	}{}
 	s.DB.Table("orders").
-		Select("DATE_FORMAT(created_at, '%Y-%m-%d') AS day, SUM(total) AS revenue, COUNT(*) AS orders").
+		Select("DATE_FORMAT(created_at, '%Y-%m-%d') AS day, SUM(total - COALESCE(shipping_cost, 0)) AS revenue, COUNT(*) AS orders").
 		Where("order_source IN ? AND deleted_at IS NULL AND status = 'completed' AND created_at >= ? AND created_at < ?", sumber, from, to).
 		Group("day").
 		Scan(&dailyRows)
@@ -100,8 +107,8 @@ func (s *EcomAdminAnalyticsService) Get(location string) (*dto.EcomAdminAnalytic
 		Where("order_source IN ? AND deleted_at IS NULL AND created_at >= ? AND created_at < ?", sumber, from, to).
 		Select(`COUNT(*) AS total_orders,
 			SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
-			COALESCE(SUM(CASE WHEN status = 'completed' THEN total ELSE 0 END), 0) AS total_revenue,
-			COALESCE(AVG(CASE WHEN status = 'completed' THEN total ELSE NULL END), 0) AS avg_order_value`).
+			COALESCE(SUM(CASE WHEN status = 'completed' THEN total - COALESCE(shipping_cost, 0) ELSE 0 END), 0) AS total_revenue,
+			COALESCE(AVG(CASE WHEN status = 'completed' THEN total - COALESCE(shipping_cost, 0) ELSE NULL END), 0) AS avg_order_value`).
 		Scan(&kpi)
 	resp.TotalOrders = kpi.TotalOrders
 	resp.CompletedCount = kpi.CompletedCount
@@ -137,6 +144,22 @@ func (s *EcomAdminAnalyticsService) Get(location string) (*dto.EcomAdminAnalytic
 		})
 	}
 	resp.PaymentChannels = channels
+
+	if lihatModal {
+		// Modal dari snapshot order_items.purchase_price saat checkout, bukan
+		// harga modal produk sekarang — sama seperti kartu Gain di Beranda POS.
+		var modal struct{ Modal float64 }
+		s.DB.Table("order_items oi").
+			Joins("JOIN orders o ON o.id = oi.order_id").
+			Select("COALESCE(SUM(oi.purchase_price * oi.quantity), 0) AS modal").
+			Where("o.order_source IN ? AND o.deleted_at IS NULL AND o.status = 'completed' AND o.created_at >= ? AND o.created_at < ?", sumber, from, to).
+			Scan(&modal)
+		jual := resp.TotalRevenue
+		gain := jual - modal.Modal
+		resp.HargaJual = &jual
+		resp.Modal = &modal.Modal
+		resp.Gain = &gain
+	}
 
 	return resp, nil
 }

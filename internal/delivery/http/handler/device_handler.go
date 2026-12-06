@@ -16,7 +16,18 @@ import (
 type DeviceController struct {
 	Log     *zerolog.Logger
 	Service *usecase.DeviceService
+	Auth    *usecase.AuthService
 	Configs *config.Config
+}
+
+// bolehAtur — pemanggil harus berhak mengelola akun :id (aturan /users).
+func (ctrl *DeviceController) bolehAtur(c *fiber.Ctx) error {
+	if fail := ctrl.Auth.BolehKelolaAkun(sesiDari(c), c.Params("id")); fail != nil {
+		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
+			Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message,
+		})
+	}
+	return nil
 }
 
 // extractBaseURL derives the public-facing base URL from the incoming request.
@@ -44,6 +55,7 @@ func NewDeviceController(ctx context.Context) *DeviceController {
 	return &DeviceController{
 		Log:     logger,
 		Service: usecase.NewDeviceService(ctx, db),
+		Auth:    usecase.NewAuthService(ctx, db),
 		Configs: configs,
 	}
 }
@@ -80,6 +92,9 @@ func (ctrl *DeviceController) GetStatus(c *fiber.Ctx) error {
 
 // List devices for a given user (admin only).
 func (ctrl *DeviceController) List(c *fiber.Ctx) error {
+	if err := ctrl.bolehAtur(c); err != nil || c.Response().StatusCode() >= 400 {
+		return err
+	}
 	userID := c.Params("id")
 	devices, fail := ctrl.Service.ListByUser(userID)
 	if fail != nil {
@@ -94,8 +109,11 @@ func (ctrl *DeviceController) List(c *fiber.Ctx) error {
 
 // Revoke deletes a trusted device record (admin only).
 func (ctrl *DeviceController) Revoke(c *fiber.Ctx) error {
+	if err := ctrl.bolehAtur(c); err != nil || c.Response().StatusCode() >= 400 {
+		return err
+	}
 	deviceID := c.Params("device_id")
-	if fail := ctrl.Service.Revoke(deviceID); fail != nil {
+	if fail := ctrl.Service.Revoke(c.Params("id"), deviceID); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code:    fail.StatusCode.Code,
 			Message: fail.StatusCode.Message,
@@ -108,8 +126,11 @@ func (ctrl *DeviceController) Revoke(c *fiber.Ctx) error {
 // EmergencyApprove is the manual fallback when WA links don't work
 // (superadmin only).
 func (ctrl *DeviceController) EmergencyApprove(c *fiber.Ctx) error {
+	if err := ctrl.bolehAtur(c); err != nil || c.Response().StatusCode() >= 400 {
+		return err
+	}
 	deviceID := c.Params("device_id")
-	if fail := ctrl.Service.EmergencyApprove(deviceID); fail != nil {
+	if fail := ctrl.Service.EmergencyApprove(c.Params("id"), deviceID); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code:    fail.StatusCode.Code,
 			Message: fail.StatusCode.Message,

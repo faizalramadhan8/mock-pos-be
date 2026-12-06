@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
 	"github.com/faizalramadhan/pos-be/internal/application/usecase"
@@ -30,7 +31,7 @@ func NewExpenseController(ctx context.Context) *ExpenseController {
 
 func (ctrl *ExpenseController) ListCategories(c *fiber.Ctx) error {
 	includeInactive := c.Query("include_inactive") == "true"
-	cats, fail := ctrl.Service.ListCategories(includeInactive)
+	cats, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ListCategories(includeInactive)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -45,7 +46,7 @@ func (ctrl *ExpenseController) CreateCategory(c *fiber.Ctx) error {
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
-	resp, fail := ctrl.Service.CreateCategory(req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).CreateCategory(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -61,7 +62,7 @@ func (ctrl *ExpenseController) UpdateCategory(c *fiber.Ctx) error {
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
-	resp, fail := ctrl.Service.UpdateCategory(id, req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).UpdateCategory(id, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -75,7 +76,7 @@ func (ctrl *ExpenseController) List(c *fiber.Ctx) error {
 	if err := c.QueryParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err.Error()})
 	}
-	exps, total, fail := ctrl.Service.List(req)
+	exps, total, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).List(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -100,7 +101,7 @@ func (ctrl *ExpenseController) Create(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.Create(req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -116,7 +117,7 @@ func (ctrl *ExpenseController) Update(c *fiber.Ctx) error {
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
-	resp, fail := ctrl.Service.Update(id, req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Update(id, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -125,7 +126,7 @@ func (ctrl *ExpenseController) Update(c *fiber.Ctx) error {
 
 func (ctrl *ExpenseController) Delete(c *fiber.Ctx) error {
 	id := c.Params("id")
-	if fail := ctrl.Service.Delete(id); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Delete(id); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Expense deleted"})
@@ -136,7 +137,7 @@ func (ctrl *ExpenseController) ProfitLoss(c *fiber.Ctx) error {
 	from := c.Query("from", "")
 	to := c.Query("to", "")
 	// source: "store" (Bekasi) | "home" (toko rumah) | kosong (gabungan)
-	resp, fail := ctrl.Service.ProfitLoss(from, to, c.Query("source", ""))
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ProfitLoss(from, to, c.Query("source", ""))
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

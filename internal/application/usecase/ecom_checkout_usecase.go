@@ -22,12 +22,20 @@ import (
 )
 
 type EcomCheckoutService struct {
+	// Toko — location yang DIPAKSA alamat cabang (Tahap 3). Kosong =
+	// domain utama, tidak dipaksa. Lihat ecom_toko.go.
+	Toko     string
 	DB       *gorm.DB
 	Log      *zerolog.Logger
 	Midtrans *midtrans.Client
 	Email    *email.Client
 	Voucher  *EcomVoucherService
-	AppURL   string
+	// Shipping — dipakai menghitung ulang ongkir di server (lihat
+	// ongkirDariServer). Nil = tidak dihitung ulang (tes / service lama).
+	Shipping *EcomShippingService
+	// Push — kabari karyawan cabang saat pesanan online lunas (6 Des 2026).
+	Push   *PushService
+	AppURL string
 }
 
 func NewEcomCheckoutService(ctx context.Context, db *gorm.DB) *EcomCheckoutService {
@@ -39,6 +47,8 @@ func NewEcomCheckoutService(ctx context.Context, db *gorm.DB) *EcomCheckoutServi
 		Midtrans: midtrans.NewClient(cfg.MidtransServerKey, cfg.MidtransSignatureKey, cfg.MidtransIsProd),
 		Email:    email.NewClient(cfg.BrevoAPIKey, cfg.BrevoSenderEmail, cfg.BrevoSenderName),
 		Voucher:  NewEcomVoucherService(ctx, db),
+		Shipping: NewEcomShippingService(ctx, db),
+		Push:     NewPushService(ctx, db),
 		AppURL:   cfg.AppURL,
 	}
 }
@@ -93,10 +103,47 @@ func (s *EcomCheckoutService) CartSubtotal(userID string, selectedIDs []string, 
 // Separuh checkout yang berhasil jauh lebih buruk daripada checkout yang
 // gagal utuh — customer sudah membayar sebagian tanpa tahu bagian mana.
 func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, userName string, req dto.CheckoutCreateRequest) (*dto.CheckoutCreateResponse, *dto.ApiError) {
+	// Ambil di toko (2 Des 2026): alamat hanya wajib kalau ada toko yang
+	// dikirim. Pilihan pickup diperiksa ke data cabang SEBELUM transaksi,
+	// supaya pesan salahnya jelas dan tidak ada stok yang sempat dipotong.
+	perluAlamat := false
+	for i, g := range req.Groups {
+		if g.Fulfillment == "" {
+			req.Groups[i].Fulfillment = FulfillmentDelivery
+		}
+		if req.Groups[i].Fulfillment == FulfillmentPickup {
+			if CabangAmbil(s.DB, g.Location) == nil {
+				return nil, &dto.ApiError{
+					StatusCode: fiber.ErrBadRequest,
+					Message:    NamaToko(s.DB, g.Location) + " belum melayani ambil di toko",
+				}
+			}
+			continue
+		}
+		perluAlamat = true
+		if strings.TrimSpace(g.ShippingCourier) == "" || strings.TrimSpace(g.ShippingService) == "" {
+			return nil, &dto.ApiError{
+				StatusCode: fiber.ErrBadRequest,
+				Message:    "Kurir untuk " + NamaToko(s.DB, g.Location) + " belum dipilih",
+			}
+		}
+	}
+
 	// Load address (verify owner).
 	var addr entity.EcomAddress
-	if err := s.DB.Where("id = ? AND user_id = ? AND deleted_at IS NULL", req.AddressID, userID).First(&addr).Error; err != nil {
-		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Alamat tidak ditemukan"}
+	if perluAlamat {
+		if req.AddressID == "" {
+			return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Pilih alamat pengiriman"}
+		}
+		if err := s.DB.Where("id = ? AND user_id = ? AND deleted_at IS NULL", req.AddressID, userID).First(&addr).Error; err != nil {
+			return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Alamat tidak ditemukan"}
+		}
+	}
+
+	if perluAlamat {
+		if fail := s.ongkirDariServer(userID, &req); fail != nil {
+			return nil, fail
+		}
 	}
 
 	tx := s.DB.Begin()
@@ -153,6 +200,16 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 			tx.Rollback()
 			return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Produk tidak valid"}
 		}
+		// Di alamat cabang hanya barang toko itu yang dibayar. Barang toko
+		// lain di keranjang dibiarkan (dibayar di alamat tokonya sendiri);
+		// buy-now untuk barang toko lain ditolak.
+		if !s.diToko(ln.Product.Location) {
+			if ln.CartID == "" {
+				tx.Rollback()
+				return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Produk " + ln.Product.NameID + " tidak dijual di toko ini"}
+			}
+			continue
+		}
 		loc := TempatSah(ln.Product.Location)
 		// Penjaga terakhir sebelum stok dipotong. Barang bisa saja masuk
 		// keranjang sebelum tokonya dimatikan dari storefront; yang menentukan
@@ -165,6 +222,18 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 			}
 		}
 		perTempat[loc] = append(perTempat[loc], ln)
+	}
+
+	// SATU pembayaran = SATU toko (Tahap 3, keputusan 2 Des 2026: rekening
+	// dan payment gateway per cabang). Satu transfer tidak bisa dibagi ke
+	// dua rekening, jadi keranjang dua toko dibayar di alamat masing-masing.
+	if len(perTempat) > 1 {
+		tx.Rollback()
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Satu pembayaran hanya untuk satu toko. Selesaikan belanja tiap toko dari halaman tokonya."}
+	}
+	if len(perTempat) == 0 {
+		tx.Rollback()
+		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Tidak ada barang dari toko ini di keranjang"}
 	}
 
 	// Pilihan pengiriman per tempat, dari request.
@@ -238,6 +307,12 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 			continue
 		}
 		g := pilihan[loc]
+		ambil := g.Fulfillment == FulfillmentPickup
+		if ambil {
+			// Ongkir dari client diabaikan untuk pickup. Tidak ada kurir,
+			// jadi tidak ada yang boleh ditagihkan.
+			g.ShippingCost = 0
+		}
 		orderID := uuid.New().String()
 
 		subtotal := 0.0
@@ -367,6 +442,27 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 			orderSource = "ecom"
 		}
 
+		// Pickup: tanpa alamat, kurir, layanan, maupun estimasi. Nama kurir
+		// diisi "Ambil di toko" supaya daftar pesanan, email, dan ekspor yang
+		// menampilkan kurir otomatis terbaca benar.
+		var (
+			snapPtr                                    *string
+			courierPtr, servicePtr, etdPtr, svcNamePtr *string
+			courierNamePtr                             *string
+		)
+		if ambil {
+			label := LabelAmbilDiToko
+			courierNamePtr = &label
+		} else {
+			snapPtr = &addrSnapshot
+			courierPtr, servicePtr, etdPtr = &courier, &service, &etd
+			courierNamePtr, svcNamePtr = &courierName, &serviceName
+		}
+		fulfillment := FulfillmentDelivery
+		if ambil {
+			fulfillment = FulfillmentPickup
+		}
+
 		order := entity.Order{
 			ID:                      orderID,
 			Items:                   orderItems,
@@ -382,13 +478,14 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 			OrderSource:             orderSource,
 			CheckoutGroupID:         &grupID,
 			EcomUserID:              ecomUserIDPtr,
-			ShippingAddressSnapshot: &addrSnapshot,
-			ShippingCourier:         &courier,
-			ShippingCourierName:     &courierName,
-			ShippingService:         &service,
-			ShippingServiceName:     &serviceName,
+			ShippingAddressSnapshot: snapPtr,
+			ShippingCourier:         courierPtr,
+			ShippingCourierName:     courierNamePtr,
+			ShippingService:         servicePtr,
+			ShippingServiceName:     svcNamePtr,
 			ShippingCost:            g.ShippingCost,
-			ShippingETD:             &etd,
+			ShippingETD:             etdPtr,
+			Fulfillment:             fulfillment,
 			EcomStatus:              ecomStatusPtr,
 			PaymentExpiredAt:        &expireAt,
 			VoucherCode:             voucherCodePtr,
@@ -456,9 +553,15 @@ func (s *EcomCheckoutService) CreateOrder(userID string, userEmail, userPhone, u
 	//
 	// Best-effort: kalau baris pengaturannya tidak terbaca, anggap PG aktif
 	// (perilaku lama) supaya checkout tidak mati gara-gara tabel pengaturan.
+	// Sejak Tahap 3 (satu checkout = satu toko) saklarnya milik TOKO yang
+	// menjual, bukan selalu rumah: tiap cabang punya rekening/gateway-nya.
+	tokoBayar := TempatRumah
+	for loc := range perTempat {
+		tokoBayar = loc
+	}
 	pgEnabled := true
 	var ecomSt entity.EcomSettings
-	if err := s.DB.Where("location = ?", TempatRumah).First(&ecomSt).Error; err == nil {
+	if err := s.DB.Where("location = ?", tokoBayar).First(&ecomSt).Error; err == nil {
 		pgEnabled = ecomSt.PaymentPgEnabled
 	}
 
@@ -736,6 +839,16 @@ func (s *EcomCheckoutService) terapkanStatusPembayaran(ref string, p perubahanPe
 		for _, id := range diproses {
 			go s.sendOrderPaidEmail(id)
 		}
+		// Kasir cabang perlu tahu ada paket yang harus dikemas: pesanan
+		// Midtrans lunas sendiri tanpa ada orang toko yang menekan apa pun.
+		for _, o := range orders {
+			for _, id := range diproses {
+				if o.ID == id {
+					go KabariKaryawanPesananOnline(s.Push, s.DB, o.ID, "Pesanan online lunas",
+						fmt.Sprintf("#%s · %s sudah dibayar. Siap dikemas.", potongID(o.ID), ringkasNominal(o.Total)))
+				}
+			}
+		}
 		// Sprint 2 #10 (loyalty ecom) di-HOLD atas permintaan Bu Santi
 		// 30 Jul 2026 — flow member phone matching perlu review dulu.
 	}
@@ -881,4 +994,61 @@ func formatRpForEmail(n float64) string {
 		out += string(c)
 	}
 	return out
+}
+
+// UntukToko — salinan per permintaan yang hanya melayani satu toko.
+// ongkirDariServer — ongkir setiap blok kirim diganti tarif yang dihitung
+// ulang di server untuk kurir + layanan yang dipilih. Dulu `shipping_cost`
+// dari browser dipakai apa adanya (cuma dicek >= 0), jadi customer bisa
+// membayar ongkir Rp 0 dan Bu Santi yang menanggung kurirnya (temuan
+// peninjau 5 Des 2026). Dihitung SEBELUM transaksi DB dibuka: memanggil
+// Biteship sambil memegang kunci baris stok menahan kasir lain.
+//
+// Tarif yang berubah sedikit sejak halaman dibuka diterima (yang ditagih
+// tarif terbaru); kurir yang hilang dari daftar ditolak dengan jelas.
+func (s *EcomCheckoutService) ongkirDariServer(userID string, req *dto.CheckoutCreateRequest) *dto.ApiError {
+	if s.Shipping == nil {
+		return nil
+	}
+	res, fail := s.Shipping.UntukToko(s.Toko).GetRates(userID, dto.ShippingRateRequest{
+		AddressID: req.AddressID, SelectedItemIDs: req.SelectedItemIDs, BuyNowItems: req.BuyNowItems,
+	})
+	if fail != nil {
+		return fail
+	}
+	for i, g := range req.Groups {
+		if g.Fulfillment == FulfillmentPickup {
+			continue
+		}
+		loc := TempatSah(g.Location)
+		ketemu := false
+		for _, grup := range res.Groups {
+			if grup.Location != loc {
+				continue
+			}
+			for _, r := range grup.Rates {
+				if strings.EqualFold(r.Courier, g.ShippingCourier) && strings.EqualFold(r.Service, g.ShippingService) {
+					req.Groups[i].ShippingCost = r.Cost
+					ketemu = true
+					break
+				}
+			}
+		}
+		if !ketemu {
+			return &dto.ApiError{StatusCode: fiber.ErrBadRequest,
+				Message: "Ongkir " + NamaToko(s.DB, loc) + " berubah atau kurirnya tidak tersedia lagi. Muat ulang halaman lalu pilih kurir lagi."}
+		}
+	}
+	return nil
+}
+
+func (s *EcomCheckoutService) UntukToko(toko string) *EcomCheckoutService {
+	c := *s
+	c.Toko = toko
+	return &c
+}
+
+// diToko — barang ini boleh dilayani permintaan ini?
+func (s *EcomCheckoutService) diToko(location string) bool {
+	return s.Toko == "" || TempatSah(location) == s.Toko
 }

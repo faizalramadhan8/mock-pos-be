@@ -3,7 +3,10 @@ package entity
 import "time"
 
 type StockMovement struct {
-	ID        string   `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang (migration 000086). Diisi otomatis dari location lama
+	// di BeforeCreate (entity/cabang.go) selama Tahap 2a.
+	BranchID  *string  `gorm:"column:branch_id;type:varchar(36)" json:"branch_id,omitempty"`
 	ProductID string   `gorm:"type:varchar(36);not null" json:"product_id"`
 	Product   *Product `gorm:"foreignKey:ProductID" json:"product,omitempty"`
 	Type      string   `gorm:"type:varchar(10);not null" json:"type"`

@@ -15,6 +15,9 @@ import (
 )
 
 type EcomShippingService struct {
+	// Toko — location yang DIPAKSA alamat cabang (Tahap 3). Kosong =
+	// domain utama, tidak dipaksa. Lihat ecom_toko.go.
+	Toko     string
 	DB       *gorm.DB
 	Log      *zerolog.Logger
 	Biteship *biteship.Client
@@ -37,7 +40,9 @@ func NewBiteshipClient(cfg *config.Config) *biteship.Client {
 		cfg.BiteshipAPIKey,
 		cfg.BiteshipOriginArea,
 		cfg.BiteshipOriginPostal,
-		cfg.BiteshipCouriers,
+		// Semua kurir; Biteship hanya menjawab yang terpasang di dasbor akun.
+		// BITESHIP_COURIERS dihapus 6 Des 2026: dasbor yang menentukan.
+		biteship.SemuaKurir,
 		cfg.ShippingFlatBaseRate,
 	).WithShipper(
 		cfg.BiteshipOriginName,
@@ -157,6 +162,9 @@ func (s *EcomShippingService) GetRates(userID string, req dto.ShippingRateReques
 		// Harga baris memakai penghitung yang sama dengan keranjang dan
 		// checkout — kalau beda, nilai barang yang dilaporkan ke kurir
 		// (dipakai asuransi) tidak cocok dengan yang ditagih.
+		if !s.diToko(p.Location) {
+			return // barang toko lain tidak ikut dihitung di alamat cabang ini
+		}
 		hrg := computeEcomLinePrice(s.DB, p, qty)
 		loc := TempatSah(p.Location)
 		g := perTempat[loc]
@@ -263,4 +271,16 @@ func (s *EcomShippingService) GetRates(userID string, req dto.ShippingRateReques
 	}
 
 	return resp, nil
+}
+
+// UntukToko — salinan per permintaan yang hanya melayani satu toko.
+func (s *EcomShippingService) UntukToko(toko string) *EcomShippingService {
+	c := *s
+	c.Toko = toko
+	return &c
+}
+
+// diToko — barang ini boleh dilayani permintaan ini?
+func (s *EcomShippingService) diToko(location string) bool {
+	return s.Toko == "" || TempatSah(location) == s.Toko
 }

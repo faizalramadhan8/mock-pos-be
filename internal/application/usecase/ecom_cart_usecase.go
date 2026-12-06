@@ -14,8 +14,11 @@ import (
 
 // EcomCartService — cart operations untuk authenticated customer.
 type EcomCartService struct {
-	DB  *gorm.DB
-	Log *zerolog.Logger
+	// Toko — location yang DIPAKSA alamat cabang (Tahap 3). Kosong =
+	// domain utama, tidak dipaksa. Lihat ecom_toko.go.
+	Toko string
+	DB   *gorm.DB
+	Log  *zerolog.Logger
 }
 
 func NewEcomCartService(ctx context.Context, db *gorm.DB) *EcomCartService {
@@ -29,6 +32,17 @@ func (s *EcomCartService) GetCart(userID string) (*dto.CartResponse, *dto.ApiErr
 	var items []entity.EcomCartItem
 	if err := s.DB.Preload("Product").Where("user_id = ?", userID).Order("created_at ASC").Find(&items).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to fetch cart"}
+	}
+	// Di alamat cabang, keranjang hanya menampilkan barang toko itu. Barang
+	// toko lain TIDAK dihapus: tetap ada dan muncul di alamat tokonya.
+	if s.Toko != "" {
+		saring := items[:0]
+		for _, it := range items {
+			if it.Product != nil && s.diToko(it.Product.Location) {
+				saring = append(saring, it)
+			}
+		}
+		items = saring
 	}
 	return s.buildResponse(items), nil
 }
@@ -44,7 +58,7 @@ func (s *EcomCartService) AddItem(userID string, req dto.CartAddRequest) (*dto.C
 	if err := s.DB.Where("id = ? AND deleted_at IS NULL", req.ProductID).First(&product).Error; err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Produk tidak ditemukan"}
 	}
-	if !product.EcomIsAvailable {
+	if !product.EcomIsAvailable || !s.diToko(product.Location) {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Produk tidak tersedia di toko online"}
 	}
 	// Penjaga di TITIK MASUK keranjang. Tanpa ini, siapa pun yang tahu id
@@ -230,4 +244,16 @@ func (s *EcomCartService) minimalBelanja(location string) float64 {
 		return 0
 	}
 	return st.MinOrderAmount
+}
+
+// UntukToko — salinan per permintaan yang hanya melayani satu toko.
+func (s *EcomCartService) UntukToko(toko string) *EcomCartService {
+	c := *s
+	c.Toko = toko
+	return &c
+}
+
+// diToko — barang ini boleh dilayani permintaan ini?
+func (s *EcomCartService) diToko(location string) bool {
+	return s.Toko == "" || TempatSah(location) == s.Toko
 }

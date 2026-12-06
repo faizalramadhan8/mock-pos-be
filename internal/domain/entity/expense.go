@@ -28,7 +28,10 @@ func (ExpenseCategory) TableName() string { return "expense_categories" }
 // employee_name optional text (bukan FK users) — bisa catat pegawai gudang
 // yang nggak punya akun. FE auto-suggest dari users table via datalist.
 type Expense struct {
-	ID            string           `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang pemilik (migration 000088). Diisi kode dari cabang
+	// aktif; NOT NULL.
+	BranchID      string           `gorm:"column:branch_id;type:varchar(36);not null" json:"branch_id"`
 	CategoryID    string           `gorm:"type:varchar(36);not null" json:"category_id"`
 	Category      *ExpenseCategory `gorm:"foreignKey:CategoryID" json:"category,omitempty"`
 	ExpenseDate   time.Time        `gorm:"type:date;not null" json:"expense_date"`

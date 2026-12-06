@@ -6,7 +6,10 @@ import (
 )
 
 type Order struct {
-	ID       string         `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang (migration 000086). Diisi otomatis dari location lama
+	// di BeforeCreate (entity/cabang.go) selama Tahap 2a.
+	BranchID *string        `gorm:"column:branch_id;type:varchar(36)" json:"branch_id,omitempty"`
 	Items    []OrderItem    `gorm:"foreignKey:OrderID" json:"items,omitempty"`
 	Payments []OrderPayment `gorm:"foreignKey:OrderID" json:"payments,omitempty"`
 	Subtotal float64        `gorm:"type:decimal(15,2);not null;default:0" json:"subtotal"`
@@ -47,10 +50,15 @@ type Order struct {
 	ShippingService     *string `gorm:"column:shipping_service;type:varchar(50);null" json:"shipping_service,omitempty"`
 	ShippingServiceName *string `gorm:"column:shipping_service_name;type:varchar(100);null" json:"shipping_service_name,omitempty"`
 	ShippingCost        float64 `gorm:"column:shipping_cost;type:decimal(15,2);null;default:0" json:"shipping_cost,omitempty"`
-	VoucherCode         *string `gorm:"column:voucher_code;type:varchar(50);null" json:"voucher_code,omitempty"`
-	VoucherDiscount     float64 `gorm:"column:voucher_discount;type:decimal(15,2);not null;default:0" json:"voucher_discount,omitempty"`
-	ShippingETD         *string `gorm:"column:shipping_etd;type:varchar(50);null" json:"shipping_etd,omitempty"`
-	ShippingAWB         *string `gorm:"column:shipping_awb;type:varchar(100);null" json:"shipping_awb,omitempty"`
+	// Fulfillment — "delivery" (kurir) atau "pickup" (ambil di toko, migration
+	// 000085). Pesanan pickup tidak punya alamat, kurir, ongkir, maupun resi,
+	// dan alurnya lewat `ready_pickup`, bukan `shipped`/`delivered`.
+	Fulfillment     string     `gorm:"column:fulfillment;type:varchar(10);not null;default:delivery" json:"fulfillment,omitempty"`
+	PickupReadyAt   *time.Time `gorm:"column:pickup_ready_at;type:datetime;null" json:"pickup_ready_at,omitempty"`
+	VoucherCode     *string    `gorm:"column:voucher_code;type:varchar(50);null" json:"voucher_code,omitempty"`
+	VoucherDiscount float64    `gorm:"column:voucher_discount;type:decimal(15,2);not null;default:0" json:"voucher_discount,omitempty"`
+	ShippingETD     *string    `gorm:"column:shipping_etd;type:varchar(50);null" json:"shipping_etd,omitempty"`
+	ShippingAWB     *string    `gorm:"column:shipping_awb;type:varchar(100);null" json:"shipping_awb,omitempty"`
 	// Public tracking URL dari Biteship (courier.link di response). Customer
 	// klik langsung buka page tracking kurir tanpa copy AWB manual.
 	ShippingTrackingURL *string `gorm:"column:shipping_tracking_url;type:varchar(500);null" json:"shipping_tracking_url,omitempty"`
@@ -69,15 +77,18 @@ type Order struct {
 	// Midtrans, atau order_id ber-akhiran retry setelah link dibuat ulang
 	// (lihat MidtransOrderID). Channel diisi webhook dari payment_type,
 	// bukan oleh customer saat checkout.
-	PaymentURL             *string        `gorm:"column:payment_url;type:varchar(500);null" json:"payment_url,omitempty"`
-	PaymentChannel         *string        `gorm:"column:payment_channel;type:varchar(20);null" json:"payment_channel,omitempty"`
-	PaymentChannelCategory *string        `gorm:"column:payment_channel_category;type:varchar(30);null" json:"payment_channel_category,omitempty"`
-	PaymentReference       *string        `gorm:"column:payment_reference;type:varchar(100);null" json:"payment_reference,omitempty"`
-	PaymentPaidAt          *time.Time     `gorm:"column:payment_paid_at;type:datetime;null" json:"payment_paid_at,omitempty"`
-	PaymentExpiredAt       *time.Time     `gorm:"column:payment_expired_at;type:datetime;null" json:"payment_expired_at,omitempty"`
-	CreatedAt              time.Time      `gorm:"default:current_timestamp()" json:"created_at,omitempty"`
-	UpdatedAt              time.Time      `gorm:"default:current_timestamp()" json:"updated_at,omitempty"`
-	DeletedAt              gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
+	PaymentURL             *string    `gorm:"column:payment_url;type:varchar(500);null" json:"payment_url,omitempty"`
+	PaymentChannel         *string    `gorm:"column:payment_channel;type:varchar(20);null" json:"payment_channel,omitempty"`
+	PaymentChannelCategory *string    `gorm:"column:payment_channel_category;type:varchar(30);null" json:"payment_channel_category,omitempty"`
+	PaymentReference       *string    `gorm:"column:payment_reference;type:varchar(100);null" json:"payment_reference,omitempty"`
+	PaymentPaidAt          *time.Time `gorm:"column:payment_paid_at;type:datetime;null" json:"payment_paid_at,omitempty"`
+	// PaymentConfirmedBy — user yang menandai lunas secara manual (migration
+	// 000094). NULL = lunas otomatis dari Midtrans.
+	PaymentConfirmedBy *string        `gorm:"column:payment_confirmed_by;type:varchar(36);null" json:"payment_confirmed_by,omitempty"`
+	PaymentExpiredAt   *time.Time     `gorm:"column:payment_expired_at;type:datetime;null" json:"payment_expired_at,omitempty"`
+	CreatedAt          time.Time      `gorm:"default:current_timestamp()" json:"created_at,omitempty"`
+	UpdatedAt          time.Time      `gorm:"default:current_timestamp()" json:"updated_at,omitempty"`
+	DeletedAt          gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
 }
 
 func (Order) TableName() string { return "orders" }

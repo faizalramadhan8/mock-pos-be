@@ -21,7 +21,7 @@ func UseCapitalRouter(ctx context.Context, r fiber.Router) {
 	// karna bersifat rahasia." Modal/prive owner = data keuangan pribadi.
 	// FE gate (header icon hidden) tidak cukup — admin bisa hit API langsung
 	// via DevTools, jadi BE harus tolak juga.
-	cap := r.Group("/capital-injections", auth.AllowSuperAdmin())
+	cap := r.Group("/capital-injections", auth.AllowSuperAdmin(), middleware.CabangAktif(dbCabang(ctx)))
 	cap.Get("/", ctrl.List)
 	cap.Post("/", ctrl.Create)
 	cap.Put("/:id", ctrl.Update)

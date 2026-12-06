@@ -15,6 +15,6 @@ func UseUploadRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewUploadController(ctx)
 
-	upload := r.Group("/upload", auth.AllowAll())
+	upload := r.Group("/upload", auth.AllowSemuaAkun())
 	upload.Post("/", ctrl.UploadImage)
 }

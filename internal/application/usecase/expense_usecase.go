@@ -15,6 +15,8 @@ import (
 )
 
 type ExpenseService struct {
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 4).
+	Cabang      string
 	Log         *zerolog.Logger
 	DB          *gorm.DB
 	Repo        *repository.ExpenseRepository
@@ -129,6 +131,7 @@ func (s *ExpenseService) Create(req dto.CreateExpenseRequest, userID string) (*d
 
 	e := entity.Expense{
 		ID:            uuid.New().String(),
+		BranchID:      s.Cabang,
 		CategoryID:    req.CategoryID,
 		ExpenseDate:   date,
 		Description:   description,

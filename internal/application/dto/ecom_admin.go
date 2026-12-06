@@ -7,10 +7,13 @@ import "encoding/json"
 // READ-ONLY context. Admin ecom lihat baseline POS tapi tidak bisa edit dari
 // panel ecom.
 type EcomAdminProductResponse struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	NameID string `json:"name_id"`
-	SKU    string `json:"sku"`
+	ID string `json:"id"`
+	// OnlineOnly — produk khusus online (dikelola penuh di panel) vs produk
+	// kasir (di panel hanya tampilan online-nya).
+	OnlineOnly bool   `json:"online_only"`
+	Name       string `json:"name"`
+	NameID     string `json:"name_id"`
+	SKU        string `json:"sku"`
 
 	// POS fields (read-only info)
 	StockPOS     int      `json:"stock_pos"`

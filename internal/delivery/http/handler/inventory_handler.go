@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 	"strconv"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
@@ -32,7 +33,7 @@ func (ctrl *InventoryController) GetAllMovements(c *fiber.Ctx) error {
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "20"))
 
-	movements, total, fail := ctrl.Service.GetAllMovements(movementType, c.Query("location", "store"), page, limit)
+	movements, total, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAllMovements(movementType, c.Query("location", ""), page, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -59,7 +60,7 @@ func (ctrl *InventoryController) CreateMovement(c *fiber.Ctx) error {
 	}
 
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.CreateMovement(req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).CreateMovement(req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -80,7 +81,7 @@ func (ctrl *InventoryController) AdjustStock(c *fiber.Ctx) error {
 	}
 
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.AdjustStock(productID, req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).AdjustStock(productID, req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -97,7 +98,7 @@ func (ctrl *InventoryController) UpdatePaymentStatus(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.UpdatePaymentStatus(id, req.PaymentStatus)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).UpdatePaymentStatus(id, req.PaymentStatus)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -108,7 +109,7 @@ func (ctrl *InventoryController) GetAllBatches(c *fiber.Ctx) error {
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "20"))
 
-	batches, total, fail := ctrl.Service.GetAllBatches(page, limit)
+	batches, total, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAllBatches(page, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -127,7 +128,7 @@ func (ctrl *InventoryController) GetAllBatches(c *fiber.Ctx) error {
 
 func (ctrl *InventoryController) GetExpiringBatches(c *fiber.Ctx) error {
 	days, _ := strconv.Atoi(c.Query("days", "60"))
-	batches, fail := ctrl.Service.GetExpiringBatches(days)
+	batches, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetExpiringBatches(days)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -143,7 +144,7 @@ func (ctrl *InventoryController) ConsumeFIFO(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	if fail := ctrl.Service.ConsumeFIFO(req.ProductID, req.Quantity); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ConsumeFIFO(req.ProductID, req.Quantity); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "FIFO consumed successfully"})

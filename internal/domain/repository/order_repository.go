@@ -163,7 +163,7 @@ func (r *OrderRepository) Update(order *entity.Order) error {
 	// detail bug GORM Save + Preload. Items dan Payments HasMany — handled
 	// terpisah oleh GORM.
 	order.Member = nil
-	return r.DB.Save(order).Error
+	return r.DB.Select("*").Omit("branch_id").Save(order).Error
 }
 
 // FindByMember returns orders for a member within optional date range.

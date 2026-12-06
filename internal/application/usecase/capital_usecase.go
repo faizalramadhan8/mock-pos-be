@@ -15,9 +15,11 @@ import (
 )
 
 type CapitalInjectionService struct {
-	Log  *zerolog.Logger
-	DB   *gorm.DB
-	Repo *repository.CapitalInjectionRepository
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 4).
+	Cabang string
+	Log    *zerolog.Logger
+	DB     *gorm.DB
+	Repo   *repository.CapitalInjectionRepository
 }
 
 func NewCapitalInjectionService(ctx context.Context, db *gorm.DB) *CapitalInjectionService {
@@ -94,6 +96,7 @@ func (s *CapitalInjectionService) Create(req dto.SaveCapitalInjectionRequest, us
 	}
 	row := &entity.CapitalInjection{
 		ID:         uuid.New().String(),
+		BranchID:   s.Cabang,
 		Amount:     req.Amount,
 		Type:       t,
 		Source:     req.Source,

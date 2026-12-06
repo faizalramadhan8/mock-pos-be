@@ -86,6 +86,30 @@ func (s *PushService) SendToAll(title, body, url string) {
 	}
 }
 
+// SendToKaryawanCabang — peringatan operasional satu cabang (stok tipis,
+// faktur jatuh tempo) ke karyawan cabang itu + superadmin (Tahap 4).
+//
+// Pengganti SendToAll untuk peringatan toko: SendToAll mengirim ke SEMUA
+// langganan, termasuk customer toko online yang menyalakan notifikasi, jadi
+// customer bisa menerima "12 faktur jatuh tempo (total Rp ...)".
+func (s *PushService) SendToKaryawanCabang(branchID, title, body, url string) {
+	if s.Configs.VAPIDPublicKey == "" {
+		return
+	}
+	var subs []entity.PushSubscription
+	if err := s.Repo.DB.
+		Joins("JOIN users u ON u.id = push_subscriptions.user_id").
+		Where("u.deleted_at IS NULL AND u.is_active = 1 AND (u.role = 'superadmin' OR (u.role IN ('admin','staff','cashier') AND u.branch_id = ?))", branchID).
+		Find(&subs).Error; err != nil {
+		s.Log.Error().Err(err).Msg("push cabang: ambil langganan gagal")
+		return
+	}
+	payload, _ := json.Marshal(map[string]string{"title": title, "body": body, "url": url})
+	for _, sub := range subs {
+		s.sendPush(&sub, payload)
+	}
+}
+
 // SendToUser — Sprint 2 #5. Push targeted ke 1 user (ecom customer). Loop
 // semua subscription user tersebut (customer bisa install PWA di > 1 device).
 // Best-effort — kalau ada sub expired, auto-delete di sendPush.

@@ -348,13 +348,24 @@ func (s *Scheduler) runPurchaseInvoiceReminder() {
 		return
 	}
 
-	text := formatPurchaseInvoiceReminder(invoices, today)
-
+	// Per cabang (Tahap 4): faktur dikelompokkan per cabang, dan tiap
+	// kelompok dikirim ke admin cabang itu + superadmin. Dulu satu daftar
+	// faktur semua cabang dikirim ke semua admin.
+	perCabang := map[string][]entity.PurchaseInvoice{}
+	for _, inv := range invoices {
+		perCabang[inv.BranchID] = append(perCabang[inv.BranchID], inv)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	for _, a := range admins {
-		if err := s.WA.SendText(ctx, a.PhoneNumber, text); err != nil {
-			s.Log.Warn().Err(err).Str("admin_id", a.ID).Msg("Purchase invoice reminder WA send failed")
+	for cabangID, daftar := range perCabang {
+		text := formatPurchaseInvoiceReminder(daftar, today)
+		for _, a := range admins {
+			if string(a.Role) != "superadmin" && (a.BranchID == nil || *a.BranchID != cabangID) {
+				continue
+			}
+			if err := s.WA.SendText(ctx, a.PhoneNumber, text); err != nil {
+				s.Log.Warn().Err(err).Str("admin_id", a.ID).Msg("Purchase invoice reminder WA send failed")
+			}
 		}
 	}
 
@@ -421,54 +432,41 @@ func formatRupiahCron(v float64) string {
 func (s *Scheduler) checkAndNotify() {
 	s.Log.Info().Msg("Running daily notification check")
 
-	var alerts []string
-
-	// Check low stock
-	lowStock, err := s.ProductRepo.FindLowStock()
-	if err == nil && len(lowStock) > 0 {
-		alerts = append(alerts, fmt.Sprintf("%d produk stok rendah/habis", len(lowStock)))
-	}
-
-	// Check expiring batches (within 7 days)
-	expiring, err := s.BatchRepo.FindExpiring(7)
-	if err == nil && len(expiring) > 0 {
-		alerts = append(alerts, fmt.Sprintf("%d batch segera kadaluarsa", len(expiring)))
-	}
-
-	// Faktur lewat tempo — baca purchase_invoices, BUKAN stock_movements.
-	//
-	// Sampai 29 Sep 2026 blok ini menghitung dari `stock_movements.due_date`
-	// (skema faktur lama). Alur faktur sekarang tidak menulis movement sama
-	// sekali, jadi angka ini selalu 0 dan digest tidak pernah menyebut faktur.
-	// Batas bawah sengaja tidak dipasang — tunggakan lama tetap dihitung.
-	today := time.Now().Format("2006-01-02")
-	if invoices, _, err := s.PurchaseInvRepo.FindAll(repository.InvoiceFilter{
-		Status:    "unpaid",
-		To:        today,
-		DateField: "due",
-		Limit:     500,
-	}); err == nil && len(invoices) > 0 {
-		var totalDue float64
-		for _, inv := range invoices {
-			totalDue += inv.TotalAmount
-		}
-		alerts = append(alerts, fmt.Sprintf("%d faktur jatuh tempo (total Rp %.0f)", len(invoices), totalDue))
-	}
-
-	if len(alerts) == 0 {
-		s.Log.Info().Msg("No alerts to send")
+	// Per cabang bertoko fisik (Tahap 4): tiap cabang punya stok, batch, dan
+	// faktur sendiri, dan peringatannya hanya untuk karyawan cabang itu +
+	// superadmin. Dulu satu ringkasan untuk Bekasi dikirim ke SEMUA langganan
+	// push, termasuk customer toko online.
+	var cabang []entity.Branch
+	if err := s.DB.Where("is_active = 1 AND type <> 'online'").Order("sort_order").Find(&cabang).Error; err != nil {
+		s.Log.Error().Err(err).Msg("daily check: ambil cabang gagal")
 		return
 	}
-
-	title := "Toko Bahan Kue Santi — Alert"
-	body := ""
-	for i, a := range alerts {
-		if i > 0 {
-			body += ", "
+	today := time.Now().Format("2006-01-02")
+	for _, b := range cabang {
+		var alerts []string
+		if lowStock, err := s.ProductRepo.DiCabang(b.ID).FindLowStock(); err == nil && len(lowStock) > 0 {
+			alerts = append(alerts, fmt.Sprintf("%d produk stok rendah/habis", len(lowStock)))
 		}
-		body += a
+		if expiring, err := s.BatchRepo.DiCabang(b.ID).FindExpiring(7); err == nil && len(expiring) > 0 {
+			alerts = append(alerts, fmt.Sprintf("%d batch segera kadaluarsa", len(expiring)))
+		}
+		// Faktur lewat tempo — dari purchase_invoices (bukan stock_movements,
+		// skema faktur lama yang selalu 0 sejak 29 Sep 2026). Batas bawah
+		// sengaja tidak dipasang: tunggakan lama tetap dihitung.
+		if invoices, _, err := s.PurchaseInvRepo.DiCabang(b.ID).FindAll(repository.InvoiceFilter{
+			Status: "unpaid", To: today, DateField: "due", Limit: 500,
+		}); err == nil && len(invoices) > 0 {
+			var totalDue float64
+			for _, inv := range invoices {
+				totalDue += inv.TotalAmount
+			}
+			alerts = append(alerts, fmt.Sprintf("%d faktur jatuh tempo (total Rp %.0f)", len(invoices), totalDue))
+		}
+		if len(alerts) == 0 {
+			continue
+		}
+		body := strings.Join(alerts, ", ")
+		s.Log.Info().Str("cabang", b.Slug).Str("body", body).Msg("Sending push notifications")
+		s.PushService.SendToKaryawanCabang(b.ID, "Toko Bahan Kue Santi "+b.Area+" — Alert", body, "/kasir/")
 	}
-
-	s.Log.Info().Str("body", body).Msg("Sending push notifications")
-	s.PushService.SendToAll(title, body, "/")
 }

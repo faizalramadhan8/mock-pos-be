@@ -5,9 +5,12 @@ type RegisterRequest struct {
 	Password    string `json:"password" validate:"required,min=8"`
 	FullName    string `json:"fullname" validate:"required,min=3"`
 	PhoneNumber string `json:"phone" validate:"omitempty"`
-	Role        string `json:"role" validate:"omitempty,oneof=user admin superadmin cashier staff"`
+	Role        string `json:"role" validate:"omitempty,oneof=user admin superadmin cashier staff ecom_admin"`
 	NIK         string `json:"nik" validate:"omitempty"`
 	DateOfBirth string `json:"date_of_birth" validate:"omitempty"`
+	// BranchID — wajib untuk admin/staff/cashier (satu cabang per
+	// karyawan). Diabaikan untuk role lain.
+	BranchID string `json:"branch_id" validate:"omitempty,uuid"`
 }
 
 type RegisterResponse struct {
@@ -28,8 +31,19 @@ type CustomerRegisterRequest struct {
 }
 
 type LoginRequest struct {
-	Email             string `json:"email,omitempty" validate:"required,email"`
-	Password          string `json:"password" validate:"required,min=8"`
+	Email string `json:"email,omitempty" validate:"required,email"`
+	// Hanya "wajib", tanpa panjang minimum (6 Des 2026). Dulu min=8, padahal
+	// daftar customer menerima 6: customer bersandi 6-7 karakter tidak pernah
+	// bisa login lagi. Aturan panjang milik saat MEMBUAT sandi, bukan saat
+	// memakainya.
+	Password          string `json:"password" validate:"required"`
+	DeviceFingerprint string `json:"device_fingerprint" validate:"omitempty,max=100"`
+}
+
+// GoogleLoginRequest — tombol "Masuk dengan Google" (6 Des 2026). Credential =
+// ID token dari Google Identity Services.
+type GoogleLoginRequest struct {
+	Credential        string `json:"credential" validate:"required,max=4096"`
 	DeviceFingerprint string `json:"device_fingerprint" validate:"omitempty,max=100"`
 }
 
@@ -74,6 +88,10 @@ type UserResponse struct {
 	IsActive    bool    `json:"is_active"`
 	Initials    string  `json:"initials"`
 	CreatedAt   string  `json:"created_at"`
+	// Cabang karyawan (Tahap 2a). Kosong untuk superadmin dan customer.
+	BranchID   string `json:"branch_id,omitempty"`
+	BranchSlug string `json:"branch_slug,omitempty"`
+	BranchName string `json:"branch_name,omitempty"`
 }
 
 type UserSessions struct {
@@ -82,14 +100,21 @@ type UserSessions struct {
 	Role     string `json:"role,omitempty"`
 	Email    string `json:"email,omitempty"`
 	IsActive bool   `json:"is_active"`
+	// Cabang karyawan. POS memakainya untuk mengarahkan ke
+	// <cabang>.tbksanti.id/kasir dan menolak alamat cabang lain.
+	BranchID   string `json:"branch_id,omitempty"`
+	BranchSlug string `json:"branch_slug,omitempty"`
+	BranchName string `json:"branch_name,omitempty"`
 }
 
 type UpdateUserRequest struct {
 	FullName    string `json:"fullname" validate:"omitempty,min=3"`
 	PhoneNumber string `json:"phone" validate:"omitempty"`
-	Role        string `json:"role" validate:"omitempty,oneof=user admin superadmin cashier staff"`
+	Role        string `json:"role" validate:"omitempty,oneof=user admin superadmin cashier staff ecom_admin"`
 	NIK         string `json:"nik" validate:"omitempty"`
 	DateOfBirth string `json:"date_of_birth" validate:"omitempty"`
+	// BranchID — nil = tidak diubah. Pindah cabang cukup ganti di sini.
+	BranchID *string `json:"branch_id" validate:"omitempty,uuid"`
 }
 
 type ResetPasswordRequest struct {

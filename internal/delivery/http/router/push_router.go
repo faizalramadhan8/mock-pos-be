@@ -17,6 +17,6 @@ func UsePushRouter(ctx context.Context, r fiber.Router) {
 
 	push := r.Group("/push")
 	push.Get("/vapid-key", ctrl.GetVAPIDKey)
-	push.Post("/subscribe", auth.AllowAll(), ctrl.Subscribe)
-	push.Post("/unsubscribe", auth.AllowAll(), ctrl.Unsubscribe)
+	push.Post("/subscribe", auth.AllowSemuaAkun(), ctrl.Subscribe)
+	push.Post("/unsubscribe", auth.AllowSemuaAkun(), ctrl.Unsubscribe)
 }

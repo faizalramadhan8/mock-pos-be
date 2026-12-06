@@ -8,7 +8,10 @@ import (
 )
 
 type Category struct {
-	ID        string         `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang pemilik (migration 000087). WAJIB diisi kode dari
+	// cabang aktif; kolomnya NOT NULL dan tidak ada hook pengisi.
+	BranchID  string         `gorm:"column:branch_id;type:varchar(36);not null" json:"branch_id"`
 	Name      string         `gorm:"type:varchar(100);not null" json:"name"`
 	NameID    string         `gorm:"column:name_id;type:varchar(100);not null" json:"name_id"`
 	Icon      string         `gorm:"type:varchar(50);null" json:"icon,omitempty"`
@@ -37,7 +40,10 @@ type EcomCategory struct {
 func (EcomCategory) TableName() string { return "ecom_categories" }
 
 type Product struct {
-	ID            string    `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang (migration 000086). Diisi otomatis dari location lama
+	// di BeforeCreate (entity/cabang.go) selama Tahap 2a.
+	BranchID      *string   `gorm:"column:branch_id;type:varchar(36)" json:"branch_id,omitempty"`
 	SKU           string    `gorm:"type:varchar(50);not null;uniqueIndex" json:"sku"`
 	Barcode       string    `gorm:"type:varchar(50);null;index" json:"barcode,omitempty"`
 	Name          string    `gorm:"type:varchar(200);not null" json:"name"`
@@ -75,8 +81,12 @@ type Product struct {
 	EcomPrice       *float64 `gorm:"column:ecom_price;type:decimal(15,2);null" json:"ecom_price,omitempty"`
 	EcomMemberPrice *float64 `gorm:"column:ecom_member_price;type:decimal(15,2);null" json:"ecom_member_price,omitempty"`
 	EcomIsAvailable bool     `gorm:"column:ecom_is_available;type:tinyint(1);not null;default:1" json:"ecom_is_available"`
-	EcomDescription *string  `gorm:"column:ecom_description;type:text;null" json:"ecom_description,omitempty"`
-	EcomImage       *string  `gorm:"column:ecom_image;type:varchar(500);null" json:"ecom_image,omitempty"`
+	// OnlineOnly — produk khusus toko online (migration 000092): barang toko
+	// rumah yang digabung ke Bekasi. Tidak tampil dan tidak bisa dijual di
+	// kasir; dikelola dari panel toko online.
+	OnlineOnly      bool    `gorm:"column:online_only;type:tinyint(1);not null;default:0" json:"online_only"`
+	EcomDescription *string `gorm:"column:ecom_description;type:text;null" json:"ecom_description,omitempty"`
+	EcomImage       *string `gorm:"column:ecom_image;type:varchar(500);null" json:"ecom_image,omitempty"`
 	// EcomImages — JSON array of tambahan URL untuk gallery. Kosong = fallback
 	// tampil ecom_image saja. Format simpan: `["/storage/x.jpg","/storage/y.jpg"]`.
 	// Simpan sebagai datatypes.JSON supaya GORM handle marshal/unmarshal.
@@ -142,7 +152,10 @@ type ProductPriceTier struct {
 func (ProductPriceTier) TableName() string { return "product_price_tiers" }
 
 type Supplier struct {
-	ID        string         `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang pemilik (migration 000087). WAJIB diisi kode dari
+	// cabang aktif; kolomnya NOT NULL dan tidak ada hook pengisi.
+	BranchID  string         `gorm:"column:branch_id;type:varchar(36);not null" json:"branch_id"`
 	Name      string         `gorm:"type:varchar(200);not null" json:"name"`
 	Phone     string         `gorm:"type:varchar(20);null" json:"phone,omitempty"`
 	Email     string         `gorm:"type:varchar(100);null" json:"email,omitempty"`

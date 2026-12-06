@@ -15,7 +15,7 @@ func UseMemberRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewMemberController(ctx)
 
-	members := r.Group("/members", auth.AllowAll())
+	members := r.Group("/members", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	members.Get("/", ctrl.GetAll)
 	members.Get("/search", ctrl.SearchByPhone)
 	members.Get("/:id/stats", auth.AllowAdmins(), ctrl.GetStats)
@@ -30,7 +30,7 @@ func UseCashSessionRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewCashSessionController(ctx)
 
-	sessions := r.Group("/cash-sessions", auth.AllowCashier())
+	sessions := r.Group("/cash-sessions", auth.AllowCashier(), middleware.CabangAktif(dbCabang(ctx)))
 	sessions.Get("/", ctrl.GetAll)
 	sessions.Get("/open", ctrl.GetOpen)
 	sessions.Post("/", ctrl.Open)
@@ -42,9 +42,13 @@ func UseAuditRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewAuditController(ctx)
 
-	audit := r.Group("/audit", auth.AllowAdmins())
-	audit.Get("/", ctrl.GetAll)
-	audit.Post("/", auth.AllowAll(), ctrl.Create)
+	// Middleware di Group berlaku untuk SEMUA rute di dalamnya, jadi dulu
+	// AllowAdmins di Group menolak POST kasir walau rutenya menambah
+	// AllowAll: catatan aktivitas kasir (mis. buka laci, cetak ulang) tidak
+	// pernah tersimpan. Sekarang dipasang per rute.
+	audit := r.Group("/audit")
+	audit.Get("/", auth.AllowAdmins(), ctrl.GetAll)
+	audit.Post("/", auth.AllowKaryawan(), ctrl.Create)
 }
 
 func UseSettingsRouter(ctx context.Context, r fiber.Router) {
@@ -52,7 +56,7 @@ func UseSettingsRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewSettingsController(ctx)
 
-	settings := r.Group("/settings", auth.AllowAll())
+	settings := r.Group("/settings", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	settings.Get("/", ctrl.Get)
 	settings.Put("/", auth.AllowAdmins(), ctrl.Update)
 	settings.Post("/bank-accounts", auth.AllowAdmins(), ctrl.AddBankAccount)
@@ -64,7 +68,7 @@ func UseDashboardRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewDashboardController(ctx)
 
-	dashboard := r.Group("/dashboard", auth.AllowAll())
+	dashboard := r.Group("/dashboard", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	dashboard.Get("/", ctrl.Get)
 }
 
@@ -80,7 +84,7 @@ func UseCashbookRouter(ctx context.Context, r fiber.Router) {
 	// SUPERADMIN ONLY (8 Sep 2026) — di-tighten dari AllowAdmins. Saldo awal
 	// bulan = angka laporan Arus Kas yang Bu Santi mau rahasiakan dari admin.
 	// Lihat capital_router.go untuk konteks lengkap.
-	cashbook := r.Group("/cashbook", auth.AllowSuperAdmin())
+	cashbook := r.Group("/cashbook", auth.AllowSuperAdmin(), middleware.CabangAktif(dbCabang(ctx)))
 	cashbook.Get("/opening", ctrl.GetOpeningBalance)
 	cashbook.Get("/opening/all", ctrl.ListOpeningBalances)
 	cashbook.Post("/opening", ctrl.SetOpeningBalance)

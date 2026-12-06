@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
 	"github.com/faizalramadhan/pos-be/internal/application/usecase"
@@ -22,7 +23,7 @@ func NewRedeemableItemController(ctx context.Context) *RedeemableItemController 
 
 // GetAll GET /redeemable-items — admin scope, semua item termasuk inactive.
 func (ctrl *RedeemableItemController) GetAll(c *fiber.Ctx) error {
-	items, fail := ctrl.Service.List()
+	items, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).List()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -31,7 +32,7 @@ func (ctrl *RedeemableItemController) GetAll(c *fiber.Ctx) error {
 
 // GetActive GET /redeemable-items/active — POS scope, hanya item aktif.
 func (ctrl *RedeemableItemController) GetActive(c *fiber.Ctx) error {
-	items, fail := ctrl.Service.ListActive()
+	items, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).ListActive()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -46,7 +47,7 @@ func (ctrl *RedeemableItemController) Create(c *fiber.Ctx) error {
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
-	resp, fail := ctrl.Service.Create(req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -62,7 +63,7 @@ func (ctrl *RedeemableItemController) Update(c *fiber.Ctx) error {
 	if err := util.ValidateRequest(req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
-	resp, fail := ctrl.Service.Update(id, req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Update(id, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -71,7 +72,7 @@ func (ctrl *RedeemableItemController) Update(c *fiber.Ctx) error {
 
 func (ctrl *RedeemableItemController) Delete(c *fiber.Ctx) error {
 	id := c.Params("id")
-	if fail := ctrl.Service.Delete(id); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Delete(id); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Item deleted"})

@@ -15,9 +15,12 @@ import (
 )
 
 type RedeemableItemService struct {
-	Log  *zerolog.Logger
-	DB   *gorm.DB
-	Repo *repository.RedeemableItemRepository
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang string
+	Log    *zerolog.Logger
+	DB     *gorm.DB
+	Repo   *repository.RedeemableItemRepository
 }
 
 func NewRedeemableItemService(ctx context.Context, db *gorm.DB) *RedeemableItemService {
@@ -75,6 +78,7 @@ func (s *RedeemableItemService) Create(req dto.SaveRedeemableItemRequest) (*dto.
 	}
 	item := &entity.RedeemableItem{
 		ID:          uuid.New().String(),
+		BranchID:    s.Cabang,
 		Name:        req.Name,
 		Description: req.Description,
 		Image:       req.Image,

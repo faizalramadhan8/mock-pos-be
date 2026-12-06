@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 	"strconv"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
@@ -32,7 +33,7 @@ func (ctrl *SupplierController) GetAll(c *fiber.Ctx) error {
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "20"))
 
-	suppliers, total, fail := ctrl.Service.GetAll(search, page, limit)
+	suppliers, total, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAll(search, page, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -51,7 +52,7 @@ func (ctrl *SupplierController) GetAll(c *fiber.Ctx) error {
 
 func (ctrl *SupplierController) GetByID(c *fiber.Ctx) error {
 	id := c.Params("id")
-	supplier, fail := ctrl.Service.GetByID(id)
+	supplier, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetByID(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -67,7 +68,7 @@ func (ctrl *SupplierController) Create(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.Create(req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -81,7 +82,7 @@ func (ctrl *SupplierController) Update(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(dto.ApiResponse{Code: fiber.ErrUnprocessableEntity.Code, Message: fiber.ErrUnprocessableEntity.Message, Error: err.Error()})
 	}
 
-	resp, fail := ctrl.Service.Update(id, req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Update(id, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -90,7 +91,7 @@ func (ctrl *SupplierController) Update(c *fiber.Ctx) error {
 
 func (ctrl *SupplierController) Delete(c *fiber.Ctx) error {
 	id := c.Params("id")
-	if fail := ctrl.Service.Delete(id); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Delete(id); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Supplier deleted successfully"})

@@ -33,7 +33,14 @@ func (r *AuthRepository) FindByID(id string) (*entity.User, error) {
 	return &user, nil
 }
 
+// Create — nomor HP kosong TIDAK ditulis (tetap NULL). Kolomnya unik, dan
+// string kosong dihitung sebagai nilai: sampai 5 Des 2026 staf kedua yang
+// didaftarkan tanpa HP selalu gagal "Duplicate entry ”", padahal isian HP
+// di form Daftar Staf opsional. NULL tidak bentrok dengan NULL.
 func (r *AuthRepository) Create(user *entity.User) error {
+	if user.PhoneNumber == "" {
+		return r.DB.Omit("phone").Create(user).Error
+	}
 	return r.DB.Create(user).Error
 }
 
@@ -78,6 +85,9 @@ func (r *AuthRepository) FindAdmins() ([]entity.User, error) {
 }
 
 func (r *AuthRepository) Update(user *entity.User) error {
+	if user.PhoneNumber == "" {
+		return r.DB.Omit("phone").Save(user).Error
+	}
 	return r.DB.Save(user).Error
 }
 

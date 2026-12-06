@@ -1,6 +1,8 @@
 package dto
 
 type CreateProductRequest struct {
+	// OnlineOnly — diisi panel toko online, tidak pernah dari body.
+	OnlineOnly bool   `json:"-"`
 	SKU        string `json:"sku" validate:"required"`
 	Barcode    string `json:"barcode"`
 	Name       string `json:"name" validate:"required"`

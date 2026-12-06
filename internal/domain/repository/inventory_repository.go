@@ -9,6 +9,16 @@ import (
 
 type StockMovementRepository struct {
 	DB *gorm.DB
+	// Online — penyaring produk khusus online di FindAll: "sembunyi" (jalur
+	// kasir, dipasang DiCabang), "saja" (panel toko online), "" (semua).
+	Online string
+}
+
+// HanyaOnline — salinan yang hanya melihat pergerakan produk khusus online.
+func (r *StockMovementRepository) HanyaOnline() *StockMovementRepository {
+	c := *r
+	c.Online = "saja"
+	return &c
 }
 
 func NewStockMovementRepository(ctx context.Context, db *gorm.DB) *StockMovementRepository {
@@ -27,6 +37,12 @@ func (r *StockMovementRepository) FindAll(movementType, location string, limit, 
 	query := r.DB.Model(&entity.StockMovement{})
 	if location != "" {
 		query = query.Where("location = ?", location)
+	}
+	switch r.Online {
+	case "sembunyi":
+		query = query.Where("NOT EXISTS (SELECT 1 FROM products po WHERE po.id = stock_movements.product_id AND po.online_only = 1)")
+	case "saja":
+		query = query.Where("EXISTS (SELECT 1 FROM products po WHERE po.id = stock_movements.product_id AND po.online_only = 1)")
 	}
 	if movementType != "" && movementType != "all" {
 		query = query.Where("type = ?", movementType)

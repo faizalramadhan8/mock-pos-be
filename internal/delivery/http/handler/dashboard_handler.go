@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
 	"github.com/faizalramadhan/pos-be/internal/application/usecase"
@@ -28,7 +29,7 @@ func NewDashboardController(ctx context.Context) *DashboardController {
 func (ctrl *DashboardController) Get(c *fiber.Ctx) error {
 	claims := c.Locals("session").(*dto.JWTClaims)
 
-	dashboard, fail := ctrl.Service.GetDashboard(claims.Role)
+	dashboard, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetDashboard(claims.Role)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

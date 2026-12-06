@@ -19,6 +19,9 @@ import (
 )
 
 type ProductService struct {
+	// Cabang — terisi untuk salinan dari DiCabang (Tahap 2b). Kosong =
+	// service tanpa cabang (jalur lama / toko online).
+	Cabang          string
 	Log             *zerolog.Logger
 	DB              *gorm.DB
 	Repo            *repository.ProductRepository
@@ -127,11 +130,26 @@ func (s *ProductService) Create(req dto.CreateProductRequest, userID string) (*d
 		return nil, &dto.ApiError{StatusCode: fiber.ErrConflict, Message: "SKU already exists"}
 	}
 
+	if apiErr := s.cekRujukan(req.CategoryID, req.SupplierID); apiErr != nil {
+		return nil, apiErr
+	}
 	loc := req.Location
 	if loc == "" {
 		loc = "store"
 	}
+	// Di service bercabang, location mengikuti cabangnya, bukan isi body.
+	// Dulu admin Bekasi bisa mengirim location='home': produknya milik
+	// Bekasi tapi tampil di panel dan toko online Cilangkap, dan penjualan
+	// online-nya memotong stok Bekasi (temuan peninjau 5 Des 2026).
+	if s.Cabang != "" {
+		loc = tempatCabang(s.DB, s.Cabang)
+	}
 	product := &entity.Product{
+		OnlineOnly: req.OnlineOnly,
+		// Cabang aktif, eksplisit. Hook BeforeCreate hanya cadangan untuk
+		// jalur tanpa cabang, dan ia menebak dari `location` — yang untuk
+		// cabang baru selain Bekasi/Cilangkap akan salah.
+		BranchID:       cabangPtr(s.Cabang),
 		ID:             uuid.New().String(),
 		SKU:            req.SKU,
 		Barcode:        req.Barcode,
@@ -179,6 +197,7 @@ func (s *ProductService) Create(req dto.CreateProductRequest, userID string) (*d
 			Quantity:  product.Stock,
 			UnitType:  "individual",
 			Location:  loc,
+			BranchID:  product.BranchID,
 			UnitPrice: product.PurchasePrice,
 			Reason:    "initial",
 			Note:      "Stok awal saat produk dibuat",
@@ -237,6 +256,21 @@ func (s *ProductService) Update(id string, req dto.UpdateProductRequest, userID 
 	}
 	if req.NameID != "" {
 		product.NameID = req.NameID
+	}
+	// Hanya rujukan yang DIGANTI yang diperiksa. Form Edit Produk selalu
+	// mengirim kategori/supplier yang sedang dipakai; kalau kategori itu
+	// sudah dihapus, memeriksanya membuat produk tidak bisa disimpan sama
+	// sekali, bahkan untuk sekadar ganti harga (temuan peninjau 5 Des 2026).
+	katBaru := req.CategoryID
+	if katBaru == product.CategoryID {
+		katBaru = ""
+	}
+	supBaru := req.SupplierID
+	if supBaru != nil && product.SupplierID != nil && *supBaru == *product.SupplierID {
+		supBaru = nil
+	}
+	if apiErr := s.cekRujukan(katBaru, supBaru); apiErr != nil {
+		return nil, apiErr
 	}
 	if req.CategoryID != "" {
 		product.CategoryID = req.CategoryID
@@ -772,6 +806,12 @@ func (s *ProductService) UpdatePriceTier(tierID string, req dto.SavePriceTierReq
 	if err != nil {
 		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Tier not found"}
 	}
+	// Tier dicari lewat id-nya sendiri, jadi kepemilikan cabang diperiksa
+	// lewat produknya: tanpa ini cabang lain bisa mengubah harga grosir
+	// produk Bekasi kalau id tiernya diketahui.
+	if _, err := s.Repo.FindByID(existing.ProductID); err != nil {
+		return nil, &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Tier not found"}
+	}
 	updated, apiErr := s.buildTierFromRequest(existing.ProductID, req)
 	if apiErr != nil {
 		return nil, apiErr
@@ -795,11 +835,38 @@ func (s *ProductService) DeletePriceTier(tierID string, changedBy *string) *dto.
 	if err != nil {
 		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Tier not found"}
 	}
+	if _, err := s.Repo.FindByID(existing.ProductID); err != nil {
+		return &dto.ApiError{StatusCode: fiber.ErrNotFound, Message: "Tier not found"}
+	}
 	// Snapshot SEBELUM delete supaya history punya last-known state.
 	s.logTierChange(existing, "delete", changedBy)
 	if err := s.TierRepo.Delete(tierID); err != nil {
 		s.Log.Error().Err(err).Msg("Failed to delete tier")
 		return &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Failed to delete tier"}
+	}
+	return nil
+}
+
+// cekRujukan — kategori dan supplier yang dipilih harus milik cabang yang
+// sama dengan produknya (kategori/supplier per cabang sejak 000087). Tanpa
+// cabang (jalur lama) tidak diperiksa.
+func (s *ProductService) cekRujukan(categoryID string, supplierID *string) *dto.ApiError {
+	if s.Cabang == "" {
+		return nil
+	}
+	if categoryID != "" {
+		var n int64
+		s.DB.Model(&entity.Category{}).Where("id = ? AND branch_id = ?", categoryID, s.Cabang).Count(&n)
+		if n == 0 {
+			return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Kategori tidak ditemukan di cabang ini"}
+		}
+	}
+	if supplierID != nil && *supplierID != "" {
+		var n int64
+		s.DB.Model(&entity.Supplier{}).Where("id = ? AND branch_id = ?", *supplierID, s.Cabang).Count(&n)
+		if n == 0 {
+			return &dto.ApiError{StatusCode: fiber.ErrBadRequest, Message: "Supplier tidak ditemukan di cabang ini"}
+		}
 	}
 	return nil
 }

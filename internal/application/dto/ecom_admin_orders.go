@@ -19,6 +19,11 @@ type EcomAdminOrderListItem struct {
 	StoreName string `json:"store_name,omitempty"`
 	// Terisi kalau pesanan ini satu pembayaran dengan pesanan lain.
 	CheckoutGroupID string `json:"checkout_group_id,omitempty"`
+	// Fulfillment — "delivery" / "pickup". HasProof — bukti transfer sudah
+	// diunggah (penanda "perlu dicek" di daftar). Customer — nama pemesan.
+	Fulfillment string `json:"fulfillment"`
+	HasProof    bool   `json:"has_proof"`
+	Customer    string `json:"customer,omitempty"`
 }
 
 // EcomAdminOrderListResponse — list + cursor + count summary per status
@@ -31,7 +36,11 @@ type EcomAdminOrderListResponse struct {
 
 // AdminUpdateStatusRequest — body untuk PATCH ubah status manual.
 type AdminUpdateStatusRequest struct {
-	Status string `json:"status" validate:"required,oneof=paid processing shipped completed cancelled"`
+	// `delivered` sempat tidak ada di daftar ini, padahal tombol "Tandai
+	// Sampai Kurir" di panel admin mengirimnya: tombol itu selalu ditolak 400
+	// (ditemukan 2 Des 2026). `ready_pickup` = "Siap diambil" (ambil di toko).
+	// Transisi mana yang sah tetap diatur isValidTransition.
+	Status string `json:"status" validate:"required,oneof=paid processing shipped delivered ready_pickup completed cancelled"`
 }
 
 // AdminSetShippingRequest — body untuk input resi (auto-transition ke shipped).

@@ -125,7 +125,9 @@ func (ctrl *EcomAdminController) ListActivity(c *fiber.Ctx) error {
 // ============ Sprint 5 Chunk 8 — Analytics (2 Aug 2026) ============
 
 func (ctrl *EcomAdminController) GetAnalytics(c *fiber.Ctx) error {
-	resp, fail := ctrl.EcomAnalyticsSvc.Get(c.Query("location"))
+	claims, _ := c.Locals("session").(*dto.JWTClaims)
+	owner := claims != nil && claims.Role == string(enum.RoleSuperAdmin)
+	resp, fail := ctrl.EcomAnalyticsSvc.Get(c.Query("location"), owner)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.Message})
 	}
@@ -540,6 +542,17 @@ func (ctrl *EcomAdminController) CreateBiteshipShipment(c *fiber.Ctx) error {
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Shipment Biteship dibuat", Body: resp})
 }
 
+// GetBiteshipLabel — URL PDF label resmi Biteship (6 Des 2026).
+func (ctrl *EcomAdminController) GetBiteshipLabel(c *fiber.Ctx) error {
+	u, fail := ctrl.EcomOrdersSvc.LabelBiteship(c.Params("id"))
+	if fail != nil {
+		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
+			Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message,
+		})
+	}
+	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "OK", Body: fiber.Map{"file_url": u}})
+}
+
 // SyncBiteshipStatus — admin klik "Sync dari Biteship" saat webhook missed /
 // status stuck. Panggil GET /v1/orders/:id untuk fresh state.
 func (ctrl *EcomAdminController) SyncBiteshipStatus(c *fiber.Ctx) error {
@@ -738,9 +751,7 @@ func (ctrl *EcomAdminController) AdjustProductStock(c *fiber.Ctx) error {
 func (ctrl *EcomAdminController) ListStockMovements(c *fiber.Ctx) error {
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	limit, _ := strconv.Atoi(c.Query("limit", "30"))
-	movements, total, fail := ctrl.EcomCatalogSvc.Inventory.GetAllMovements(
-		c.Query("type", ""), "home", page, limit,
-	)
+	movements, total, fail := ctrl.EcomCatalogSvc.PergerakanStok(c.Query("type", ""), page, limit)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{
 			Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message,
@@ -754,9 +765,9 @@ func (ctrl *EcomAdminController) ListStockMovements(c *fiber.Ctx) error {
 
 // ListCatalogRefs — kategori + pemasok POS untuk form produk panel rumah.
 //
-// Kategori dan pemasok dipakai BERSAMA oleh kedua tempat (keputusan Fai
-// 21 Okt 2026): distributornya sama, dan dua daftar kategori terpisah
-// berarti dua daftar yang harus dirawat. Yang terpisah cuma produknya.
+// Sejak 5 Des 2026 kategori dan pemasok PER CABANG (keputusan Fai: semua
+// data cabang terpisah, menggantikan keputusan 21 Okt yang memakai daftar
+// bersama). Panel rumah hanya melihat milik Cilangkap.
 //
 // Dikirim dalam satu panggilan supaya form tidak perlu dua kali jalan.
 func (ctrl *EcomAdminController) ListCatalogRefs(c *fiber.Ctx) error {
@@ -774,8 +785,9 @@ func (ctrl *EcomAdminController) ListCatalogRefs(c *fiber.Ctx) error {
 	// dropdown kosong tanpa petunjuk apa pun, dan penyebabnya tidak bisa
 	// dilacak dari mana-mana. Kategori kosong berarti produk tidak bisa
 	// dibuat sama sekali, jadi ini kegagalan yang harus kedengaran.
+	cabangRumah := usecase.CabangTempat(ctrl.DB, usecase.TempatPanel)
 	var cats []entity.Category
-	if err := ctrl.DB.Order("name ASC").Find(&cats).Error; err != nil {
+	if err := ctrl.DB.Where("branch_id = ?", cabangRumah).Order("name ASC").Find(&cats).Error; err != nil {
 		ctrl.Log.Error().Err(err).Msg("gagal ambil kategori untuk form produk rumah")
 		return c.Status(fiber.StatusInternalServerError).JSON(dto.ApiResponse{
 			Code: fiber.StatusInternalServerError, Message: "Gagal mengambil daftar kategori", Error: err.Error(),
@@ -786,7 +798,7 @@ func (ctrl *EcomAdminController) ListCatalogRefs(c *fiber.Ctx) error {
 	}
 
 	var sups []entity.Supplier
-	if err := ctrl.DB.Order("name ASC").Find(&sups).Error; err != nil {
+	if err := ctrl.DB.Where("branch_id = ?", cabangRumah).Order("name ASC").Find(&sups).Error; err != nil {
 		// Pemasok opsional — kegagalannya tidak boleh menghalangi pembuatan
 		// produk, cukup dicatat. Beda dari kategori yang wajib diisi.
 		ctrl.Log.Warn().Err(err).Msg("gagal ambil pemasok untuk form produk rumah")

@@ -28,7 +28,7 @@ func NewEcomCartController(ctx context.Context) *EcomCartController {
 
 func (ctrl *EcomCartController) GetCart(c *fiber.Ctx) error {
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.GetCart(claims.ID)
+	resp, fail := ctrl.Service.UntukToko(tokoAlamat(ctrl.Service.DB, c)).GetCart(claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -44,7 +44,7 @@ func (ctrl *EcomCartController) AddItem(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.AddItem(claims.ID, req)
+	resp, fail := ctrl.Service.UntukToko(tokoAlamat(ctrl.Service.DB, c)).AddItem(claims.ID, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -61,7 +61,7 @@ func (ctrl *EcomCartController) UpdateItem(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.UpdateItem(claims.ID, itemID, req)
+	resp, fail := ctrl.Service.UntukToko(tokoAlamat(ctrl.Service.DB, c)).UpdateItem(claims.ID, itemID, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -71,7 +71,7 @@ func (ctrl *EcomCartController) UpdateItem(c *fiber.Ctx) error {
 func (ctrl *EcomCartController) RemoveItem(c *fiber.Ctx) error {
 	itemID := c.Params("id")
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.RemoveItem(claims.ID, itemID)
+	resp, fail := ctrl.Service.UntukToko(tokoAlamat(ctrl.Service.DB, c)).RemoveItem(claims.ID, itemID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

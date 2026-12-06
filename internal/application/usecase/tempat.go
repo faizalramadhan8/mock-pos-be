@@ -28,12 +28,19 @@ const (
 // TempatSah menormalkan masukan dari query param atau payload. Nilai asing
 // jatuh ke rumah — itu yang dilayani storefront sejak awal, jadi salah ketik
 // tidak pernah diam-diam menampilkan barang Bekasi.
+// Sejak toko online rumah digabung ke Bekasi (6 Des 2026, migration
+// 000092) nilai asing jatuh ke TOKO (Bekasi), bukan rumah: rumah tidak punya
+// cabang lagi, dan menebak ke sana berarti menebak ke toko yang tidak ada.
 func TempatSah(v string) string {
-	if strings.TrimSpace(strings.ToLower(v)) == TempatToko {
-		return TempatToko
+	if strings.TrimSpace(strings.ToLower(v)) == TempatRumah {
+		return TempatRumah
 	}
-	return TempatRumah
+	return TempatToko
 }
+
+// TempatPanel — toko yang dikelola panel admin toko online (/shop/admin).
+// Dulu katalog rumah; sejak 000092 toko online Bekasi.
+const TempatPanel = TempatToko
 
 // TempatDariOrderSource — saluran pesanan ke tempat asal barangnya.
 // Dipakai saat memesan kurir: titik jemputnya harus toko yang benar.

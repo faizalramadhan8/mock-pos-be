@@ -64,7 +64,7 @@ func (r *MemberRepository) Create(member *entity.Member) error {
 //
 // Persis pola insiden Sunbay 26 Jul 2026, cuma kolomnya poin, bukan stok.
 func (r *MemberRepository) Update(member *entity.Member) error {
-	return r.DB.Omit("points", "created_at").Save(member).Error
+	return r.DB.Select("*").Omit("points", "created_at", "branch_id").Save(member).Error
 }
 
 func (r *MemberRepository) Delete(id string) error {

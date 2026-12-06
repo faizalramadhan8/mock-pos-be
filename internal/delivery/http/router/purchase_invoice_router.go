@@ -18,7 +18,7 @@ func UsePurchaseInvoiceRouter(ctx context.Context, r fiber.Router) {
 	auth := middleware.NewRBACMiddleware(configs.JwtSecret, configs.JwtAccessTokenExpiresIn)
 	ctrl := handler.NewPurchaseInvoiceController(ctx)
 
-	pi := r.Group("/purchase-invoices", auth.AllowAll())
+	pi := r.Group("/purchase-invoices", auth.AllowAll(), middleware.CabangAktif(dbCabang(ctx)))
 	pi.Get("/", ctrl.GetAll)
 	pi.Get("/:id", ctrl.GetByID)
 	pi.Post("/", auth.AllowAdmins(), ctrl.Create)

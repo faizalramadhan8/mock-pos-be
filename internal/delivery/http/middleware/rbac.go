@@ -78,6 +78,20 @@ func (m RBACMiddleware) allowRole(allowed []string) fiber.Handler {
 		// Set the updated authorization header to include the refreshed token
 		c.Set(fiber.HeaderAuthorization, authorization)
 
+		// Akun harus masih ada, aktif, dan sesinya tidak dicabut; role diambil
+		// dari database, bukan dari token (lihat periksaAkun).
+		roleDB, tolakan := periksaAkun(claims)
+		if tolakan != "" {
+			kode := fiber.StatusUnauthorized
+			if tolakan == TolakanSementara {
+				kode = fiber.StatusServiceUnavailable
+			}
+			return c.Status(kode).JSON(dto.ApiResponse{
+				Code: kode, Message: tolakan, Error: tolakan,
+			})
+		}
+		claims.Role = roleDB
+
 		// Store the validated JWT claims in the context locals for future use
 		c.Locals("session", claims)
 		// Return forbidden response if the user's role does not match the required role
@@ -114,6 +128,32 @@ func (m RBACMiddleware) AllowSuperAdmin() fiber.Handler {
 func (m RBACMiddleware) AllowAll() fiber.Handler {
 	return m.allowRole([]string{
 		string(enum.RoleUser),
+		string(enum.RoleAdmin),
+		string(enum.RoleSuperAdmin),
+		string(enum.RoleCashier),
+		string(enum.RoleStaff),
+	})
+}
+
+// AllowSemuaAkun — setiap akun yang login, termasuk admin toko online.
+// Untuk rute milik akun itu sendiri (sesi, profil, password, push, unggah).
+// AllowAll tidak memuat ecom_admin, jadi admin toko online ditolak 401 di
+// /auth/session dan POS lalu menghapus cookie sesinya di semua alamat.
+func (m RBACMiddleware) AllowSemuaAkun() fiber.Handler {
+	return m.allowRole([]string{
+		string(enum.RoleUser),
+		string(enum.RoleAdmin),
+		string(enum.RoleSuperAdmin),
+		string(enum.RoleCashier),
+		string(enum.RoleStaff),
+		string(enum.RoleEcomAdmin),
+		string(enum.RoleEcomSuperAdmin),
+	})
+}
+
+// AllowKaryawan — semua karyawan toko, tanpa customer toko online.
+func (m RBACMiddleware) AllowKaryawan() fiber.Handler {
+	return m.allowRole([]string{
 		string(enum.RoleAdmin),
 		string(enum.RoleSuperAdmin),
 		string(enum.RoleCashier),

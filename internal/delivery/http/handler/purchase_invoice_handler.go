@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 	"strconv"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
@@ -45,7 +46,7 @@ func (ctrl *PurchaseInvoiceController) GetAll(c *fiber.Ctx) error {
 		Limit:      limit,
 	}
 
-	invoices, total, fail := ctrl.Service.GetAll(filter, page)
+	invoices, total, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAll(filter, page)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -59,7 +60,7 @@ func (ctrl *PurchaseInvoiceController) GetAll(c *fiber.Ctx) error {
 
 func (ctrl *PurchaseInvoiceController) GetByID(c *fiber.Ctx) error {
 	id := c.Params("id")
-	inv, fail := ctrl.Service.GetByID(id)
+	inv, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetByID(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -76,7 +77,7 @@ func (ctrl *PurchaseInvoiceController) Create(c *fiber.Ctx) error {
 	}
 
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.Create(req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Create(req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -93,7 +94,7 @@ func (ctrl *PurchaseInvoiceController) Update(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 	claims := c.Locals("session").(*dto.JWTClaims)
-	resp, fail := ctrl.Service.Update(id, req, claims.ID)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Update(id, req, claims.ID)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -102,7 +103,7 @@ func (ctrl *PurchaseInvoiceController) Update(c *fiber.Ctx) error {
 
 func (ctrl *PurchaseInvoiceController) MarkAsPaid(c *fiber.Ctx) error {
 	id := c.Params("id")
-	resp, fail := ctrl.Service.MarkAsPaid(id)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).MarkAsPaid(id)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -111,7 +112,7 @@ func (ctrl *PurchaseInvoiceController) MarkAsPaid(c *fiber.Ctx) error {
 
 func (ctrl *PurchaseInvoiceController) Delete(c *fiber.Ctx) error {
 	id := c.Params("id")
-	if fail := ctrl.Service.Delete(id); fail != nil {
+	if fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Delete(id); fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
 	return c.JSON(dto.ApiResponse{Code: fiber.StatusOK, Message: "Invoice dihapus"})

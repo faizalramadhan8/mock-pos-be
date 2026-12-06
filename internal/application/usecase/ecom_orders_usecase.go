@@ -240,6 +240,12 @@ func (s *EcomOrdersService) SubmitPaymentProof(userID, orderID, proofURL string)
 		return nil, &dto.ApiError{StatusCode: fiber.ErrInternalServerError, Message: "Gagal menyimpan bukti transfer"}
 	}
 	s.Log.Info().Str("order_id", orderID).Str("user_id", userID).Msg("customer mengirim bukti transfer")
+	// Kasir/admin cabang yang memeriksa mutasi lalu mengonfirmasi — tanpa
+	// kabar ini, bukti baru ketahuan kalau ada yang kebetulan membuka daftar.
+	if s.Admin != nil {
+		go KabariKaryawanPesananOnline(s.Admin.Push, s.DB, orderID, "Bukti transfer masuk",
+			fmt.Sprintf("#%s · %s. Cek mutasi rekening, lalu konfirmasi.", potongID(orderID), ringkasNominal(order.Total)))
+	}
 	return s.GetDetail(userID, orderID)
 }
 
@@ -625,5 +631,7 @@ func (s *EcomOrdersService) GetDetail(userID, orderID string) (*dto.CustomerOrde
 	}
 
 	IsiInfoGrupCheckout(s.DB, &order, detail)
+	IsiInfoAmbil(s.DB, &order, detail)
+	IsiRekeningTujuan(s.DB, &order, detail)
 	return detail, nil
 }

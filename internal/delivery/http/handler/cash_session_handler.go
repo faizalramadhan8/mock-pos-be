@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/faizalramadhan/pos-be/internal/delivery/http/middleware"
 
 	"github.com/faizalramadhan/pos-be/internal/application/dto"
 	"github.com/faizalramadhan/pos-be/internal/application/usecase"
@@ -27,7 +28,7 @@ func NewCashSessionController(ctx context.Context) *CashSessionController {
 }
 
 func (ctrl *CashSessionController) GetAll(c *fiber.Ctx) error {
-	sessions, fail := ctrl.Service.GetAll()
+	sessions, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetAll()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -35,7 +36,7 @@ func (ctrl *CashSessionController) GetAll(c *fiber.Ctx) error {
 }
 
 func (ctrl *CashSessionController) GetOpen(c *fiber.Ctx) error {
-	session, fail := ctrl.Service.GetOpen()
+	session, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).GetOpen()
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -51,7 +52,7 @@ func (ctrl *CashSessionController) Open(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.Open(req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Open(req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}
@@ -68,7 +69,7 @@ func (ctrl *CashSessionController) Close(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(dto.ApiResponse{Code: fiber.ErrBadRequest.Code, Message: fiber.ErrBadRequest.Message, Error: err})
 	}
 
-	resp, fail := ctrl.Service.Close(id, req)
+	resp, fail := ctrl.Service.DiCabang(middleware.CabangID(c)).Close(id, req)
 	if fail != nil {
 		return c.Status(fail.StatusCode.Code).JSON(dto.ApiResponse{Code: fail.StatusCode.Code, Message: fail.StatusCode.Message, Error: fail.Message})
 	}

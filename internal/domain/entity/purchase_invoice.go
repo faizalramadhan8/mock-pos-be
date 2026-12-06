@@ -13,7 +13,10 @@ import (
 // reminder_sent_at: cron H-0 cek kalau NULL → kirim WA + set ke NOW. Cegah
 // double-send kalau cron jalan ulang (e.g. server restart pada hari yg sama).
 type PurchaseInvoice struct {
-	ID             string         `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang pemilik (migration 000087). WAJIB diisi kode dari
+	// cabang aktif; kolomnya NOT NULL dan tidak ada hook pengisi.
+	BranchID       string         `gorm:"column:branch_id;type:varchar(36);not null" json:"branch_id"`
 	InvoiceNumber  string         `gorm:"type:varchar(50);null" json:"invoice_number,omitempty"`
 	SupplierID     string         `gorm:"type:varchar(36);not null" json:"supplier_id"`
 	Supplier       *Supplier      `gorm:"foreignKey:SupplierID" json:"supplier,omitempty"`

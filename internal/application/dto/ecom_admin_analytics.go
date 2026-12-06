@@ -14,6 +14,10 @@ type EcomAdminAnalytics struct {
 	DailyRevenue    []AnalyticsDailyBucket  `json:"daily_revenue"`
 	Funnel          map[string]int          `json:"funnel"`
 	PaymentChannels []AnalyticsChannelSlice `json:"payment_channels"`
+	// Hanya terisi untuk superadmin (owner). Kosong = tidak berhak melihat.
+	HargaJual *float64 `json:"harga_jual,omitempty"`
+	Modal     *float64 `json:"modal,omitempty"`
+	Gain      *float64 `json:"gain,omitempty"`
 }
 
 type AnalyticsDailyBucket struct {

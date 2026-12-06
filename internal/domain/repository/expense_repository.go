@@ -9,17 +9,22 @@ import (
 
 type ExpenseRepository struct {
 	DB *gorm.DB
+	// Kategori — koneksi TANPA penyaring cabang untuk expense_categories,
+	// yang dipakai bersama semua cabang dan tidak punya kolom branch_id.
+	// Memakai DB tersaring untuk kategori akan menulis `expenses.branch_id`
+	// di query tabel lain dan galat.
+	Kategori *gorm.DB
 }
 
 func NewExpenseRepository(ctx context.Context, db *gorm.DB) *ExpenseRepository {
-	return &ExpenseRepository{DB: db}
+	return &ExpenseRepository{DB: db, Kategori: db}
 }
 
 // ─── Category ────────────────────────────────────────────────────────────
 
 func (r *ExpenseRepository) FindAllCategories(includeInactive bool) ([]entity.ExpenseCategory, error) {
 	var cats []entity.ExpenseCategory
-	q := r.DB.Model(&entity.ExpenseCategory{})
+	q := r.Kategori.Model(&entity.ExpenseCategory{})
 	if !includeInactive {
 		q = q.Where("is_active = ?", 1)
 	}
@@ -31,18 +36,18 @@ func (r *ExpenseRepository) FindAllCategories(includeInactive bool) ([]entity.Ex
 
 func (r *ExpenseRepository) FindCategoryByID(id string) (*entity.ExpenseCategory, error) {
 	var c entity.ExpenseCategory
-	if err := r.DB.Where("id = ?", id).First(&c).Error; err != nil {
+	if err := r.Kategori.Where("id = ?", id).First(&c).Error; err != nil {
 		return nil, err
 	}
 	return &c, nil
 }
 
 func (r *ExpenseRepository) CreateCategory(c *entity.ExpenseCategory) error {
-	return r.DB.Create(c).Error
+	return r.Kategori.Create(c).Error
 }
 
 func (r *ExpenseRepository) UpdateCategory(c *entity.ExpenseCategory) error {
-	return r.DB.Save(c).Error
+	return r.Kategori.Save(c).Error
 }
 
 // ─── Expense ─────────────────────────────────────────────────────────────
@@ -108,17 +113,19 @@ type CategorySum struct {
 
 func (r *ExpenseRepository) SumByCategory(from, to string) ([]CategorySum, error) {
 	var rows []CategorySum
-	q := r.DB.Table("expenses e").
-		Select("e.category_id, c.name as category_name, COALESCE(SUM(e.amount), 0) as total, COUNT(*) as count").
-		Joins("LEFT JOIN expense_categories c ON c.id = e.category_id").
-		Where("e.deleted_at IS NULL")
+	// Tanpa alias tabel (5 Des 2026): penyaring cabang (DiCabang) menulis
+	// `expenses.branch_id`, dan alias "e" membuat MySQL tidak mengenalnya.
+	q := r.DB.Table("expenses").
+		Select("expenses.category_id, c.name as category_name, COALESCE(SUM(expenses.amount), 0) as total, COUNT(*) as count").
+		Joins("LEFT JOIN expense_categories c ON c.id = expenses.category_id").
+		Where("expenses.deleted_at IS NULL")
 	if from != "" {
-		q = q.Where("e.expense_date >= ?", from)
+		q = q.Where("expenses.expense_date >= ?", from)
 	}
 	if to != "" {
-		q = q.Where("e.expense_date <= ?", to)
+		q = q.Where("expenses.expense_date <= ?", to)
 	}
-	if err := q.Group("e.category_id, c.name").
+	if err := q.Group("expenses.category_id, c.name").
 		Order("total DESC").Scan(&rows).Error; err != nil {
 		return nil, err
 	}

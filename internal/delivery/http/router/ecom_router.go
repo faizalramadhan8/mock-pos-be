@@ -62,6 +62,7 @@ func UseEcomAdminRouter(ctx context.Context, r fiber.Router) {
 	gated.Post("/orders/:id/biteship-create", ctrl.CreateBiteshipShipment)
 	// 28 Jul 2026 — admin sync status manual (fallback webhook missed).
 	gated.Post("/orders/:id/biteship-sync", ctrl.SyncBiteshipStatus)
+	gated.Get("/orders/:id/biteship-label", ctrl.GetBiteshipLabel)
 	// Balance widget (dashboard).
 	gated.Get("/biteship/balance", ctrl.GetBiteshipBalance)
 	// Sprint 1 #4 — Komplain admin panel.

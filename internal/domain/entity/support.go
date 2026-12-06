@@ -6,10 +6,13 @@ import (
 )
 
 type Member struct {
-	ID      string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
-	Name    string `gorm:"type:varchar(200);not null" json:"name"`
-	Phone   string `gorm:"type:varchar(20);not null" json:"phone"`
-	Address string `gorm:"type:text;null" json:"address,omitempty"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang (migration 000086). Diisi otomatis dari location lama
+	// di BeforeCreate (entity/cabang.go) selama Tahap 2a.
+	BranchID *string `gorm:"column:branch_id;type:varchar(36)" json:"branch_id,omitempty"`
+	Name     string  `gorm:"type:varchar(200);not null" json:"name"`
+	Phone    string  `gorm:"type:varchar(20);not null" json:"phone"`
+	Address  string  `gorm:"type:text;null" json:"address,omitempty"`
 	// MemberNumber is a pointer so NULL-when-empty plays well with MySQL's
 	// UNIQUE constraint — multiple NULLs are allowed, but multiple empty
 	// strings are not. The kasir "Tambah Member" form does not require a
@@ -53,7 +56,10 @@ type MemberPointMovement struct {
 func (MemberPointMovement) TableName() string { return "member_point_movements" }
 
 type CashSession struct {
-	ID           string     `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang pemilik (migration 000087). WAJIB diisi kode dari
+	// cabang aktif; kolomnya NOT NULL dan tidak ada hook pengisi.
+	BranchID     string     `gorm:"column:branch_id;type:varchar(36);not null" json:"branch_id"`
 	Date         string     `gorm:"type:date;not null" json:"date"`
 	OpeningCash  float64    `gorm:"type:decimal(15,2);not null;default:0" json:"opening_cash"`
 	OpenedBy     string     `gorm:"type:varchar(200);not null" json:"opened_by"`
@@ -101,8 +107,11 @@ type Settings struct {
 func (Settings) TableName() string { return "settings" }
 
 type BankAccount struct {
-	ID         string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
-	SettingsID string `gorm:"type:varchar(36);not null" json:"settings_id"`
+	ID string `gorm:"type:varchar(36);primary_key;not null" json:"id"`
+	// BranchID — cabang (migration 000086). Diisi otomatis dari location lama
+	// di BeforeCreate (entity/cabang.go) selama Tahap 2a.
+	BranchID   *string `gorm:"column:branch_id;type:varchar(36)" json:"branch_id,omitempty"`
+	SettingsID string  `gorm:"type:varchar(36);not null" json:"settings_id"`
 	// Location — rekening ini milik tempat mana: 'store' (Bekasi) atau
 	// 'home'. Storefront rumah HANYA menampilkan rekening 'home'; kalau
 	// semua ditampilkan, sebagian customer transfer ke rekening Bekasi dan
